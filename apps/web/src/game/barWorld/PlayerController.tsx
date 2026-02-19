@@ -6,6 +6,7 @@ import { Vector3, type Group } from 'three';
 import {
   BAR_ZONE_CENTER,
   BAR_ZONE_RADIUS,
+  BARTENDER_POSITION,
   CAMERA_DISTANCE,
   CAMERA_HEIGHT,
   FOOSBALL_ZONE_CENTER,
@@ -24,6 +25,7 @@ import {
   PLAYER_Y,
 } from './constants';
 import type { Position2D } from './types';
+import { useBarMusic } from './useBarMusic';
 import { useMovementState } from './useMovementState';
 import { clamp } from './utils';
 
@@ -44,6 +46,7 @@ export function PlayerController(props: {
   const playerVisualRef = useRef<Group>(null);
   const leanXRef = useRef(0);
   const leanZRef = useRef(0);
+  const updateBarMusicVolume = useBarMusic();
 
   useFrame((state, delta) => {
     const body = bodyRef.current;
@@ -95,6 +98,7 @@ export function PlayerController(props: {
     }
 
     props.onPlayerMove({ x: nextX, z: nextZ });
+    updateBarMusicVolume(Math.hypot(nextX - BARTENDER_POSITION.x, nextZ - BARTENDER_POSITION.z));
 
     if (props.matchCameraActive) {
       cameraGoal.set(MATCH_CAMERA_POSITION.x, MATCH_CAMERA_POSITION.y, MATCH_CAMERA_POSITION.z);
