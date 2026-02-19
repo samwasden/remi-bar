@@ -13,6 +13,32 @@ const PLAYER_Y = 1.0;
 const FOOSBALL_TABLE_POSITION = { x: 0, y: 0.9, z: -0.45 };
 const FOOSBALL_ZONE_CENTER = { x: 0, z: FOOSBALL_TABLE_POSITION.z + 2.3 };
 const FOOSBALL_ZONE_RADIUS = 2.3;
+const ROOM_WALL_WIDTH = 14;
+const ROOM_WALL_HEIGHT = 2.2;
+const ROOM_WALL_THICKNESS = 0.5;
+const ROOM_SIDE_WALL_SPAN_Z = 23.8;
+const FRONT_WALL_Z = 10.9;
+const SIDE_WALL_X = 10.9;
+const FRONT_DOOR_WIDTH = 2.6;
+const FRONT_DOOR_HEIGHT = 1.9;
+const FRONT_WALL_SIDE_WIDTH = (ROOM_WALL_WIDTH - FRONT_DOOR_WIDTH) * 0.5;
+const FRONT_WALL_TOP_HEIGHT = ROOM_WALL_HEIGHT - FRONT_DOOR_HEIGHT;
+const FRONT_DOOR_FRAME_THICKNESS = 0.1;
+const FRONT_DOOR_PANEL_GAP = 0.06;
+const FRONT_DOOR_PANEL_DEPTH = 0.06;
+const FRONT_DOOR_PANEL_WIDTH = FRONT_DOOR_WIDTH * 0.5 - FRONT_DOOR_PANEL_GAP * 0.5;
+const FRONT_DOOR_PANEL_HEIGHT = FRONT_DOOR_HEIGHT - 0.08;
+const FRONT_DOOR_OPEN_ANGLE = Math.PI * 0.36;
+const FRONT_DOOR_PANEL_CENTER_Z =
+  FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 - FRONT_DOOR_PANEL_DEPTH * 0.5 - 0.02;
+const PLAYER_SPAWN_X = 0;
+const PLAYER_WORLD_BOUNDS_MARGIN = PLAYER_RADIUS;
+const PLAYER_SPAWN_Z = FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + 0.35;
+const NEON_SIGN_POSITION = {
+  x: 0,
+  y: ROOM_WALL_HEIGHT + 0.64,
+  z: FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + 0.09,
+};
 const BAR_ZONE_CENTER = { x: 0, z: -7.25 };
 const BAR_ZONE_RADIUS = 2.1;
 const BAR_COUNTER_WIDTH = 9.4;
@@ -1067,13 +1093,13 @@ function PlayerController(
 
     const nextX = clamp(
       currentX + directionX * normalize * PLAYER_SPEED * delta,
-      -FLOOR_HALF_SIZE + 0.8,
-      FLOOR_HALF_SIZE - 0.8,
+      -FLOOR_HALF_SIZE + PLAYER_WORLD_BOUNDS_MARGIN,
+      FLOOR_HALF_SIZE - PLAYER_WORLD_BOUNDS_MARGIN,
     );
     const nextZ = clamp(
       currentZ + directionZ * normalize * PLAYER_SPEED * delta,
-      -FLOOR_HALF_SIZE + 0.8,
-      FLOOR_HALF_SIZE - 0.8,
+      -FLOOR_HALF_SIZE + PLAYER_WORLD_BOUNDS_MARGIN,
+      FLOOR_HALF_SIZE - PLAYER_WORLD_BOUNDS_MARGIN,
     );
     playerPosition.current = { x: nextX, z: nextZ };
 
@@ -1116,7 +1142,7 @@ function PlayerController(
       ref={bodyRef}
       type="kinematicPosition"
       colliders={false}
-      position={[0, PLAYER_Y, 8]}
+      position={[PLAYER_SPAWN_X, PLAYER_Y, PLAYER_SPAWN_Z]}
       canSleep={false}
       enabledRotations={[false, false, false]}
     >
@@ -1271,6 +1297,85 @@ function BarGeometry(props: { gameModeActive: boolean }) {
   const shelfFrontZ = BACK_BAR_POSITION.z + BACK_BAR_DEPTH * 0.5 + 0.11;
   const counterTopY = BAR_COUNTER_POSITION.y + BAR_COUNTER_HEIGHT * 0.5 + 0.11;
   const showBarDecor = !props.gameModeActive;
+  const frontWallLeftCenterX = -FRONT_DOOR_WIDTH * 0.5 - FRONT_WALL_SIDE_WIDTH * 0.5;
+  const frontWallRightCenterX = FRONT_DOOR_WIDTH * 0.5 + FRONT_WALL_SIDE_WIDTH * 0.5;
+  const frontWallTopCenterY = FRONT_DOOR_HEIGHT + FRONT_WALL_TOP_HEIGHT * 0.5;
+  const frontDoorPanelCenterY = FRONT_DOOR_PANEL_HEIGHT * 0.5 + 0.02;
+  const leftDoorHingeX = -FRONT_DOOR_WIDTH * 0.5 + FRONT_DOOR_FRAME_THICKNESS * 0.35;
+  const rightDoorHingeX = FRONT_DOOR_WIDTH * 0.5 - FRONT_DOOR_FRAME_THICKNESS * 0.35;
+  const neonWordLayers = 9;
+  const neonWordDepth = 0.08;
+  const neonWordStep = neonWordDepth / (neonWordLayers - 1);
+
+  const [remiNeonTexture, barNeonTexture] = useMemo(() => {
+    function createWordTexture(params: {
+      text: string;
+      width: number;
+      height: number;
+      font: string;
+      color: string;
+      shadowColor: string;
+      blurLevels: readonly number[];
+      offsetY?: number;
+    }): CanvasTexture {
+      const canvas = document.createElement('canvas');
+      canvas.width = params.width;
+      canvas.height = params.height;
+      const context = canvas.getContext('2d');
+      if (context !== null) {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.textBaseline = 'middle';
+        context.textAlign = 'center';
+        context.font = params.font;
+        const centerX = canvas.width * 0.5;
+        const centerY = canvas.height * (params.offsetY ?? 0.56);
+
+        for (const blur of params.blurLevels) {
+          context.shadowBlur = blur;
+          context.shadowColor = params.shadowColor;
+          context.fillStyle = params.color;
+          context.fillText(params.text, centerX, centerY);
+        }
+        context.shadowBlur = 0;
+        context.fillStyle = params.color;
+        context.fillText(params.text, centerX, centerY);
+      }
+
+      const texture = new CanvasTexture(canvas);
+      texture.colorSpace = SRGBColorSpace;
+      texture.needsUpdate = true;
+      return texture;
+    }
+
+    const remiTexture = createWordTexture({
+      text: 'remi',
+      width: 720,
+      height: 256,
+      font: '700 150px "Trebuchet MS", "Arial Black", sans-serif',
+      color: '#ffffff',
+      shadowColor: 'rgba(255,255,255,0.96)',
+      blurLevels: [30, 20, 12, 6],
+    });
+
+    const barTexture = createWordTexture({
+      text: 'BAR',
+      width: 520,
+      height: 256,
+      font: '400 154px "Century Gothic", "Arial Rounded MT Bold", "Trebuchet MS", sans-serif',
+      color: '#ff5d5d',
+      shadowColor: 'rgba(255,48,48,0.96)',
+      blurLevels: [44, 30, 18, 10],
+    });
+
+    return [remiTexture, barTexture] as const;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      remiNeonTexture.dispose();
+      barNeonTexture.dispose();
+    };
+  }, [barNeonTexture, remiNeonTexture]);
 
   const [roundBottleProps, squareBottleProps] = useMemo(() => {
     const liquorPalette = [
@@ -1396,24 +1501,132 @@ function BarGeometry(props: { gameModeActive: boolean }) {
         <meshStandardMaterial color="#3a2d1e" roughness={0.9} metalness={0.08} />
       </mesh>
 
-      <mesh position={[0, 1.1, BACK_WALL_Z]} castShadow>
-        <boxGeometry args={[14, 2.2, 0.5]} />
+      <mesh position={[0, ROOM_WALL_HEIGHT * 0.5, BACK_WALL_Z]} castShadow>
+        <boxGeometry args={[ROOM_WALL_WIDTH, ROOM_WALL_HEIGHT, ROOM_WALL_THICKNESS]} />
         <meshStandardMaterial color="#5e3f2a" />
       </mesh>
 
-      <mesh position={[0, 1.1, 10.9]} castShadow>
-        <boxGeometry args={[14, 2.2, 0.5]} />
+      <mesh position={[frontWallLeftCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
+        <boxGeometry args={[FRONT_WALL_SIDE_WIDTH, ROOM_WALL_HEIGHT, ROOM_WALL_THICKNESS]} />
         <meshStandardMaterial color="#5e3f2a" />
       </mesh>
 
-      <mesh position={[-10.9, 1.1, 0]} castShadow>
-        <boxGeometry args={[0.5, 2.2, 14]} />
+      <mesh position={[frontWallRightCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
+        <boxGeometry args={[FRONT_WALL_SIDE_WIDTH, ROOM_WALL_HEIGHT, ROOM_WALL_THICKNESS]} />
         <meshStandardMaterial color="#5e3f2a" />
       </mesh>
 
-      <mesh position={[10.9, 1.1, 0]} castShadow>
-        <boxGeometry args={[0.5, 2.2, 14]} />
+      <mesh position={[0, frontWallTopCenterY, FRONT_WALL_Z]} castShadow>
+        <boxGeometry args={[FRONT_DOOR_WIDTH, FRONT_WALL_TOP_HEIGHT, ROOM_WALL_THICKNESS]} />
         <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[-SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]} castShadow>
+        <boxGeometry args={[ROOM_WALL_THICKNESS, ROOM_WALL_HEIGHT, ROOM_SIDE_WALL_SPAN_Z]} />
+        <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]} castShadow>
+        <boxGeometry args={[ROOM_WALL_THICKNESS, ROOM_WALL_HEIGHT, ROOM_SIDE_WALL_SPAN_Z]} />
+        <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[0, 0.02, FRONT_WALL_Z + 0.95]} receiveShadow>
+        <boxGeometry args={[6.2, 0.04, 1.8]} />
+        <meshStandardMaterial color="#2c2a29" roughness={0.82} metalness={0.06} />
+      </mesh>
+
+      <mesh position={[0, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z - 0.03]} castShadow>
+        <boxGeometry args={[3.95, 0.96, 0.06]} />
+        <meshStandardMaterial color="#101010" roughness={0.55} metalness={0.28} />
+      </mesh>
+      <group position={[NEON_SIGN_POSITION.x - 0.88, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z - 0.005]}>
+        {Array.from({ length: neonWordLayers }, (_, layer) => (
+          <mesh key={`remi-neon-layer-${layer}`} position={[0, 0, layer * neonWordStep]}>
+            <planeGeometry args={[1.48, 0.62]} />
+            <meshBasicMaterial
+              map={remiNeonTexture}
+              alphaTest={0.16}
+              color={layer === neonWordLayers - 1 ? '#ffffff' : '#e6e6e6'}
+              toneMapped={false}
+            />
+          </mesh>
+        ))}
+      </group>
+      <group position={[NEON_SIGN_POSITION.x + 0.92, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z - 0.005]}>
+        {Array.from({ length: neonWordLayers }, (_, layer) => (
+          <mesh key={`bar-neon-layer-${layer}`} position={[0, 0, layer * neonWordStep]}>
+            <planeGeometry args={[1.36, 0.62]} />
+            <meshBasicMaterial
+              map={barNeonTexture}
+              alphaTest={0.16}
+              color={layer === neonWordLayers - 1 ? '#ff6969' : '#ff4b4b'}
+              toneMapped={false}
+            />
+          </mesh>
+        ))}
+      </group>
+      <pointLight position={[-1.05, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z + 0.24]} intensity={2.2} distance={4.6} color="#ffffff" />
+      <pointLight position={[1.22, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z + 0.24]} intensity={3.0} distance={5.6} color="#ff3d3d" />
+
+      <mesh position={[-FRONT_DOOR_WIDTH * 0.5, FRONT_DOOR_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
+        <boxGeometry args={[FRONT_DOOR_FRAME_THICKNESS, FRONT_DOOR_HEIGHT, ROOM_WALL_THICKNESS * 0.92]} />
+        <meshStandardMaterial color="#2c1d13" roughness={0.62} metalness={0.2} />
+      </mesh>
+      <mesh position={[FRONT_DOOR_WIDTH * 0.5, FRONT_DOOR_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
+        <boxGeometry args={[FRONT_DOOR_FRAME_THICKNESS, FRONT_DOOR_HEIGHT, ROOM_WALL_THICKNESS * 0.92]} />
+        <meshStandardMaterial color="#2c1d13" roughness={0.62} metalness={0.2} />
+      </mesh>
+      <mesh position={[0, FRONT_DOOR_HEIGHT + FRONT_DOOR_FRAME_THICKNESS * 0.5, FRONT_WALL_Z]} castShadow>
+        <boxGeometry
+          args={[
+            FRONT_DOOR_WIDTH + FRONT_DOOR_FRAME_THICKNESS * 2,
+            FRONT_DOOR_FRAME_THICKNESS,
+            ROOM_WALL_THICKNESS * 0.92,
+          ]}
+        />
+        <meshStandardMaterial color="#2c1d13" roughness={0.62} metalness={0.2} />
+      </mesh>
+      <mesh position={[0, 0.025, FRONT_WALL_Z]} receiveShadow>
+        <boxGeometry
+          args={[
+            FRONT_DOOR_WIDTH + FRONT_DOOR_FRAME_THICKNESS * 2,
+            0.05,
+            ROOM_WALL_THICKNESS * 0.94,
+          ]}
+        />
+        <meshStandardMaterial color="#473427" roughness={0.7} metalness={0.08} />
+      </mesh>
+
+      <group position={[leftDoorHingeX, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z]} rotation={[0, FRONT_DOOR_OPEN_ANGLE, 0]}>
+        <mesh position={[FRONT_DOOR_PANEL_WIDTH * 0.5, 0, 0]} castShadow>
+          <boxGeometry args={[FRONT_DOOR_PANEL_WIDTH, FRONT_DOOR_PANEL_HEIGHT, FRONT_DOOR_PANEL_DEPTH]} />
+          <meshStandardMaterial color="#2a1e18" roughness={0.56} metalness={0.24} />
+        </mesh>
+        <mesh position={[FRONT_DOOR_PANEL_WIDTH * 0.5, 0.03, FRONT_DOOR_PANEL_DEPTH * 0.5 + 0.001]} castShadow>
+          <planeGeometry args={[FRONT_DOOR_PANEL_WIDTH * 0.72, FRONT_DOOR_PANEL_HEIGHT * 0.72]} />
+          <meshStandardMaterial color="#a8d2e7" transparent opacity={0.24} roughness={0.06} metalness={0.24} />
+        </mesh>
+      </group>
+
+      <group position={[rightDoorHingeX, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z]} rotation={[0, -FRONT_DOOR_OPEN_ANGLE, 0]}>
+        <mesh position={[-FRONT_DOOR_PANEL_WIDTH * 0.5, 0, 0]} castShadow>
+          <boxGeometry args={[FRONT_DOOR_PANEL_WIDTH, FRONT_DOOR_PANEL_HEIGHT, FRONT_DOOR_PANEL_DEPTH]} />
+          <meshStandardMaterial color="#2a1e18" roughness={0.56} metalness={0.24} />
+        </mesh>
+        <mesh position={[-FRONT_DOOR_PANEL_WIDTH * 0.5, 0.03, FRONT_DOOR_PANEL_DEPTH * 0.5 + 0.001]} castShadow>
+          <planeGeometry args={[FRONT_DOOR_PANEL_WIDTH * 0.72, FRONT_DOOR_PANEL_HEIGHT * 0.72]} />
+          <meshStandardMaterial color="#a8d2e7" transparent opacity={0.24} roughness={0.06} metalness={0.24} />
+        </mesh>
+      </group>
+
+      <mesh position={[-0.2, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z + 0.05]} castShadow>
+        <cylinderGeometry args={[0.012, 0.012, 0.18, 14]} />
+        <meshStandardMaterial color="#d7b17b" roughness={0.36} metalness={0.44} />
+      </mesh>
+      <mesh position={[0.2, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z + 0.05]} castShadow>
+        <cylinderGeometry args={[0.012, 0.012, 0.18, 14]} />
+        <meshStandardMaterial color="#d7b17b" roughness={0.36} metalness={0.44} />
       </mesh>
 
       {showBarDecor ? (
@@ -1763,14 +1976,37 @@ function StaticColliders(props: { gameModeActive: boolean }) {
   const wallSpanZHalf = TABLE_BODY_HALF_LENGTH;
   const goalColliderDepth = GOAL_DEPTH - GOAL_FRAME_THICKNESS;
   const goalColliderCenterY = PLAYFIELD_Y + GOAL_HEIGHT * 0.5;
+  const frontWallLeftCenterX = -FRONT_DOOR_WIDTH * 0.5 - FRONT_WALL_SIDE_WIDTH * 0.5;
+  const frontWallRightCenterX = FRONT_DOOR_WIDTH * 0.5 + FRONT_WALL_SIDE_WIDTH * 0.5;
+  const frontWallTopCenterY = FRONT_DOOR_HEIGHT + FRONT_WALL_TOP_HEIGHT * 0.5;
 
   return (
     <RigidBody type="fixed" colliders={false}>
       <CuboidCollider args={[FLOOR_HALF_SIZE, 0.2, FLOOR_HALF_SIZE]} position={[0, -0.2, 0]} />
-      <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, BACK_WALL_Z]} />
-      <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, 11.1]} />
-      <CuboidCollider args={[0.25, 1.4, FLOOR_HALF_SIZE]} position={[-11.1, 1.4, 0]} />
-      <CuboidCollider args={[0.25, 1.4, FLOOR_HALF_SIZE]} position={[11.1, 1.4, 0]} />
+      <CuboidCollider
+        args={[ROOM_WALL_WIDTH * 0.5, ROOM_WALL_HEIGHT * 0.5, ROOM_WALL_THICKNESS * 0.5]}
+        position={[0, ROOM_WALL_HEIGHT * 0.5, BACK_WALL_Z]}
+      />
+      <CuboidCollider
+        args={[FRONT_WALL_SIDE_WIDTH * 0.5, ROOM_WALL_HEIGHT * 0.5, ROOM_WALL_THICKNESS * 0.5]}
+        position={[frontWallLeftCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]}
+      />
+      <CuboidCollider
+        args={[FRONT_WALL_SIDE_WIDTH * 0.5, ROOM_WALL_HEIGHT * 0.5, ROOM_WALL_THICKNESS * 0.5]}
+        position={[frontWallRightCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]}
+      />
+      <CuboidCollider
+        args={[FRONT_DOOR_WIDTH * 0.5, FRONT_WALL_TOP_HEIGHT * 0.5, ROOM_WALL_THICKNESS * 0.5]}
+        position={[0, frontWallTopCenterY, FRONT_WALL_Z]}
+      />
+      <CuboidCollider
+        args={[ROOM_WALL_THICKNESS * 0.5, ROOM_WALL_HEIGHT * 0.5, ROOM_SIDE_WALL_SPAN_Z * 0.5]}
+        position={[-SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]}
+      />
+      <CuboidCollider
+        args={[ROOM_WALL_THICKNESS * 0.5, ROOM_WALL_HEIGHT * 0.5, ROOM_SIDE_WALL_SPAN_Z * 0.5]}
+        position={[SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]}
+      />
       <CuboidCollider
         args={[TABLE_BODY_HALF_WIDTH, TABLE_BODY_HALF_HEIGHT, TABLE_BODY_HALF_LENGTH]}
         position={[FOOSBALL_TABLE_POSITION.x, FOOSBALL_TABLE_POSITION.y, FOOSBALL_TABLE_POSITION.z]}
