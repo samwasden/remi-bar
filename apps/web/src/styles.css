@@ -60,6 +60,65 @@ body {
   z-index: 2;
 }
 
+.vitals-overlay {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  z-index: 3;
+}
+
+.vitals-hud-card {
+  width: min(340px, 42vw);
+  border: 1px solid rgb(176 129 82 / 46%);
+  border-radius: 12px;
+  background: rgb(14 10 8 / 84%);
+  padding: 0.72rem 0.78rem;
+  display: grid;
+  gap: 0.45rem;
+  backdrop-filter: blur(4px);
+}
+
+.vitals-title {
+  margin: 0;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.8rem;
+  color: var(--accent);
+}
+
+.vitals-cash {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #f8e8d6;
+}
+
+.bar-shop-overlay {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  width: min(360px, 46vw);
+  z-index: 3;
+  border: 1px solid rgb(176 129 82 / 46%);
+  border-radius: 12px;
+  background: rgb(14 10 8 / 86%);
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.5rem;
+  backdrop-filter: blur(4px);
+}
+
+.bar-shop-title {
+  margin: 0;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+
+.bar-shop-subtitle {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
 .hud-chip {
   background: rgb(12 9 7 / 75%);
   border: 1px solid rgb(181 138 92 / 45%);
@@ -91,7 +150,7 @@ body {
 
 .foosball-prompt {
   position: absolute;
-  bottom: 1.15rem;
+  bottom: 9.35rem;
   left: 1.15rem;
   z-index: 2;
   max-width: 360px;
@@ -248,6 +307,77 @@ input:focus {
 
 .status-note.tone-bad {
   color: #f39a9a;
+}
+
+.vital-grid {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.vital-row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+}
+
+.vital-row strong {
+  font-family: 'IBM Plex Mono', monospace;
+  color: var(--accent);
+  font-size: 0.76rem;
+}
+
+.vital-segments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.24rem;
+}
+
+.vital-segment {
+  height: 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(203 161 112 / 55%);
+  background: rgb(43 31 22 / 65%);
+}
+
+.vital-segment.filled {
+  background: linear-gradient(180deg, #f2b368, #dd8a44);
+  border-color: rgb(250 195 130 / 85%);
+}
+
+.vital-segment.tone-beer.filled {
+  background: linear-gradient(180deg, #d4954a, #b97332);
+}
+
+.vital-segment.tone-caffeine.filled {
+  background: linear-gradient(180deg, #6e9fd7, #4f75bf);
+}
+
+.vital-segment.tone-nicotine.filled {
+  background: linear-gradient(180deg, #92a58d, #6f8769);
+}
+
+.vital-segment.tone-water.filled {
+  background: linear-gradient(180deg, #72cdf0, #4da8cf);
+}
+
+.shop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+}
+
+.shop-button {
+  display: grid;
+  gap: 0.16rem;
+  justify-items: start;
+  text-align: left;
+}
+
+.shop-button strong {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.76rem;
 }
 
 .control-hint {
@@ -415,5 +545,26 @@ input:focus {
     min-height: auto;
     border-left: none;
     border-top: 1px solid rgb(120 88 57 / 45%);
+  }
+
+  .vitals-overlay {
+    left: 0.75rem;
+    bottom: 0.75rem;
+  }
+
+  .vitals-hud-card {
+    width: min(340px, calc(100vw - 1.5rem));
+  }
+
+  .bar-shop-overlay {
+    right: 0.75rem;
+    bottom: 10.3rem;
+    width: min(360px, calc(100vw - 1.5rem));
+  }
+
+  .foosball-prompt {
+    bottom: 18.2rem;
+    left: 0.75rem;
+    max-width: calc(100vw - 1.5rem);
   }
 }

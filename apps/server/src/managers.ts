@@ -1,5 +1,13 @@
 import type { GameId } from '@hack/shared';
-import { FOOSBALL_GAME_ID, MAX_SPECTATORS_PER_ROOM } from '@hack/shared';
+import {
+  FOOSBALL_GAME_ID,
+  MAX_SPECTATORS_PER_ROOM,
+  STARTING_CASH_CENTS,
+  createFullVitals,
+  createNextDecayAtMs,
+  type PlayerVitals,
+  type VitalId,
+} from '@hack/shared';
 import type { WebSocket } from 'ws';
 
 import { createRateLimitState, type RateLimitState } from './rate-limit';
@@ -15,6 +23,9 @@ export interface Session {
   rateLimit: RateLimitState;
   socket: WebSocket;
   roomId: string | null;
+  cashCents: number;
+  vitals: PlayerVitals;
+  nextDecayAtMs: Record<VitalId, number>;
 }
 
 export interface RoomPlayer {
@@ -86,15 +97,19 @@ export class SessionManager {
   private readonly sessionsByPlayerId = new Map<string, Session>();
 
   createSession(socket: WebSocket): Session {
+    const nowMs = Date.now();
     const playerId = randomId('player');
     const reconnectToken = randomId('reconnect');
     const session: Session = {
       playerId,
       nickname: `Guest-${playerId.slice(-4)}`,
       reconnectToken,
-      rateLimit: createRateLimitState(Date.now()),
+      rateLimit: createRateLimitState(nowMs),
       socket,
       roomId: null,
+      cashCents: STARTING_CASH_CENTS,
+      vitals: createFullVitals(),
+      nextDecayAtMs: createNextDecayAtMs(nowMs),
     };
 
     this.sessionsBySocket.set(socket, session);
@@ -109,6 +124,10 @@ export class SessionManager {
 
   getByPlayerId(playerId: string): Session | undefined {
     return this.sessionsByPlayerId.get(playerId);
+  }
+
+  getSessions(): Session[] {
+    return [...this.sessionsByPlayerId.values()];
   }
 
   setNickname(session: Session, nickname: string): void {

@@ -7,6 +7,7 @@ describe('evaluateRateLimit', () => {
     windowMs: 1000,
     maxMessagesPerWindow: 3,
     maxInputMessagesPerWindow: 2,
+    maxPurchaseMessagesPerWindow: 2,
   };
 
   it('allows messages within configured limits', () => {
@@ -49,5 +50,15 @@ describe('evaluateRateLimit', () => {
 
     expect(afterWindow.allowed).toBe(true);
   });
-});
 
+  it('blocks when bar_purchase limit is exceeded', () => {
+    const state = createRateLimitState(0);
+
+    evaluateRateLimit(state, 'bar_purchase', 10, config);
+    evaluateRateLimit(state, 'bar_purchase', 20, config);
+    const blocked = evaluateRateLimit(state, 'bar_purchase', 30, config);
+
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.code).toBe('purchase_rate_limited');
+  });
+});

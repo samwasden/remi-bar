@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { CLIENT_INPUT_RATE_HZ } from '@hack/shared';
+import { BAR_ITEM_CATALOG, CLIENT_INPUT_RATE_HZ, VITAL_SEGMENTS_PER_BAR, type VitalId } from '@hack/shared';
 
 import { BarWorld } from './game/BarWorld';
 import { useFoosballInterpolation } from './game/useFoosballInterpolation';
@@ -26,6 +26,14 @@ interface PingQuality {
   label: string;
   tone: PingQualityTone;
 }
+
+const VITAL_LABELS: Record<VitalId, string> = {
+  beer: 'Beer',
+  caffeine: 'Caffeine',
+  nicotine: 'Nicotine',
+  water: 'Water',
+};
+const BAR_ITEMS = Object.values(BAR_ITEM_CATALOG);
 
 function websocketUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -89,11 +97,16 @@ function formatPhaseTimer(remainingMs: number): string {
   return `${seconds.toFixed(1)}s`;
 }
 
+function formatCash(cashCents: number): string {
+  return `$${(cashCents / 100).toFixed(2)}`;
+}
+
 export function App() {
   const [nickname, setNickname] = useState('Player');
   const [roomIdInput, setRoomIdInput] = useState('');
   const [playerPosition, setPlayerPosition] = useState<Position2D>({ x: 0, z: 8 });
   const [nearFoosball, setNearFoosball] = useState(false);
+  const [nearBar, setNearBar] = useState(false);
   const [localMessage, setLocalMessage] = useState<string | null>(null);
   const [lastSentSeq, setLastSentSeq] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -127,10 +140,13 @@ export function App() {
     roomState !== null && roomState.players.length > 1 && roomState.players.every((player) => player.ready);
   const lastMatchEvent =
     roomState !== null && socket.lastMatchEvent?.roomId === roomState.roomId ? socket.lastMatchEvent : null;
+  const playerVitals = socket.playerVitals;
+  const purchaseResult = socket.lastBarPurchaseResult;
 
   const playerIndex = roomState?.players.findIndex((player) => player.playerId === socket.playerId) ?? -1;
   const localTeam: Team | null = playerIndex === 0 ? 'home' : playerIndex === 1 ? 'away' : null;
   const matchCameraActive = inRoom && hudSnapshot !== null && hudSnapshot.phase !== 'waiting';
+  const canShowBarPanel = nearBar && !matchCameraActive;
   const controlsEnabled =
     roomState !== null &&
     localTeam !== null &&
@@ -333,12 +349,17 @@ export function App() {
     socket.setReady(roomState.roomId, !activePlayer.ready);
   }
 
+  function handleBarPurchase(itemId: (typeof BAR_ITEMS)[number]['itemId']): void {
+    socket.sendBarPurchase({ itemId });
+  }
+
   return (
     <main className="app-shell">
       <section className="viewport">
         <BarWorld
           onPlayerMove={setPlayerPosition}
           onNearFoosballChange={setNearFoosball}
+          onNearBarChange={setNearBar}
           snapshot={hudSnapshot}
           localTeam={localTeam}
           matchCameraActive={matchCameraActive}
@@ -403,7 +424,64 @@ export function App() {
             </div>
           ) : null}
         </div>
-        {!canShowFoosballPanel ? (
+        <div className="vitals-overlay">
+          <section className="vitals-hud-card">
+            <p className="vitals-title">Player Vitals</p>
+            <p className="vitals-cash">Cash: {playerVitals === null ? '--' : formatCash(playerVitals.cashCents)}</p>
+            <div className="vital-grid">
+              {(['beer', 'caffeine', 'nicotine', 'water'] as const).map((vitalId) => {
+                const value = playerVitals?.vitals[vitalId] ?? 0;
+                return (
+                  <div key={vitalId} className="vital-row">
+                    <span>{VITAL_LABELS[vitalId]}</span>
+                    <div className="vital-segments">
+                      {Array.from({ length: VITAL_SEGMENTS_PER_BAR }, (_, index) => (
+                        <span
+                          key={`${vitalId}-segment-${index}`}
+                          className={`vital-segment tone-${vitalId} ${index < value ? 'filled' : ''}`}
+                        />
+                      ))}
+                    </div>
+                    <strong>
+                      {value}/{VITAL_SEGMENTS_PER_BAR}
+                    </strong>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+        {canShowBarPanel ? (
+          <section className="bar-shop-overlay">
+            <p className="bar-shop-title">Back Bar</p>
+            <p className="bar-shop-subtitle">Order from the bartender.</p>
+            <div className="shop-grid">
+              {BAR_ITEMS.map((item) => {
+                const canAfford = playerVitals !== null && playerVitals.cashCents >= item.priceCents;
+                return (
+                  <button
+                    key={item.itemId}
+                    className="btn secondary shop-button"
+                    type="button"
+                    onClick={() => handleBarPurchase(item.itemId)}
+                    disabled={socket.socketState !== 'open' || playerVitals === null || !canAfford}
+                  >
+                    <span>{item.displayName}</span>
+                    <strong>{formatCash(item.priceCents)}</strong>
+                  </button>
+                );
+              })}
+            </div>
+            {purchaseResult !== null ? (
+              <p className={`status-note ${purchaseResult.ok ? 'tone-good' : 'tone-bad'}`}>
+                {purchaseResult.ok
+                  ? `Purchased ${BAR_ITEM_CATALOG[purchaseResult.itemId].displayName}.`
+                  : `Purchase failed (${purchaseResult.reason.replace('_', ' ')}).`}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+        {!canShowFoosballPanel && !canShowBarPanel ? (
           <div className="foosball-prompt">Walk to the glowing zone near the Foosball table.</div>
         ) : null}
       </section>
@@ -441,7 +519,7 @@ export function App() {
           <input
             value={roomIdInput}
             onChange={(event) => setRoomIdInput(event.target.value)}
-            placeholder="room-xxxx"
+            placeholder="123456"
           />
         </label>
 

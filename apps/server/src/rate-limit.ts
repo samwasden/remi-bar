@@ -4,12 +4,14 @@ export interface RateLimitState {
   windowStartedAtMs: number;
   totalMessageCount: number;
   inputMessageCount: number;
+  purchaseMessageCount: number;
 }
 
 export interface RateLimitConfig {
   windowMs: number;
   maxMessagesPerWindow: number;
   maxInputMessagesPerWindow: number;
+  maxPurchaseMessagesPerWindow: number;
 }
 
 export interface RateLimitResult {
@@ -23,6 +25,7 @@ export function createRateLimitState(nowMs: number): RateLimitState {
     windowStartedAtMs: nowMs,
     totalMessageCount: 0,
     inputMessageCount: 0,
+    purchaseMessageCount: 0,
   };
 }
 
@@ -30,6 +33,7 @@ function resetWindow(state: RateLimitState, nowMs: number): void {
   state.windowStartedAtMs = nowMs;
   state.totalMessageCount = 0;
   state.inputMessageCount = 0;
+  state.purchaseMessageCount = 0;
 }
 
 export function evaluateRateLimit(
@@ -62,6 +66,16 @@ export function evaluateRateLimit(
     }
   }
 
+  if (messageType === 'bar_purchase') {
+    state.purchaseMessageCount += 1;
+    if (state.purchaseMessageCount > config.maxPurchaseMessagesPerWindow) {
+      return {
+        allowed: false,
+        code: 'purchase_rate_limited',
+        message: 'Too many bar_purchase messages in a short time window.',
+      };
+    }
+  }
+
   return { allowed: true };
 }
-

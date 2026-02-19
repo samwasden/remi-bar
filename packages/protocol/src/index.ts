@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { BAR_ITEM_IDS, FOOSBALL_GAME_ID, VITAL_SEGMENTS_PER_BAR } from '@hack/shared';
 
 export const PROTOCOL_VERSION = 1 as const;
-export const FOOSBALL_GAME_ID = 'foosball' as const;
 const teamSchema = z.enum(['home', 'away']);
 
 const roomIdSchema = z.string().regex(/^\d{6}$/);
@@ -9,6 +9,14 @@ const playerNameSchema = z.string().min(1).max(24);
 const playerIdSchema = z.string().min(1).max(64);
 const rodIdSchema = z.string().min(1).max(64);
 const reconnectTokenSchema = z.string().min(1).max(128);
+const barItemIdSchema = z.enum(BAR_ITEM_IDS);
+const vitalValueSchema = z.number().int().min(0).max(VITAL_SEGMENTS_PER_BAR);
+const vitalsSchema = z.object({
+  beer: vitalValueSchema,
+  caffeine: vitalValueSchema,
+  nicotine: vitalValueSchema,
+  water: vitalValueSchema,
+});
 
 const message = <TType extends string, TPayload extends z.ZodTypeAny>(
   type: TType,
@@ -78,6 +86,13 @@ export const playerInputMessageSchema = message(
   }),
 );
 
+export const barPurchaseMessageSchema = message(
+  'bar_purchase',
+  z.object({
+    itemId: barItemIdSchema,
+  }),
+);
+
 export const clientMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
@@ -86,6 +101,7 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
   leaveRoomMessageSchema,
   setReadyMessageSchema,
   playerInputMessageSchema,
+  barPurchaseMessageSchema,
 ]);
 
 export const helloAckMessageSchema = message(
@@ -160,6 +176,33 @@ export const snapshotMessageSchema = message(
   }),
 );
 
+export const playerVitalsMessageSchema = message(
+  'player_vitals',
+  z.object({
+    cashCents: z.number().int().nonnegative(),
+    vitals: vitalsSchema,
+  }),
+);
+
+export const barPurchaseResultMessageSchema = message(
+  'bar_purchase_result',
+  z.discriminatedUnion('ok', [
+    z.object({
+      ok: z.literal(true),
+      itemId: barItemIdSchema,
+      cashCents: z.number().int().nonnegative(),
+      vitals: vitalsSchema,
+    }),
+    z.object({
+      ok: z.literal(false),
+      itemId: barItemIdSchema,
+      reason: z.enum(['insufficient_funds', 'unknown_item']),
+      cashCents: z.number().int().nonnegative(),
+      vitals: vitalsSchema,
+    }),
+  ]),
+);
+
 export const errorMessageSchema = message(
   'error',
   z.object({
@@ -174,6 +217,8 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   roomStateMessageSchema,
   matchEventMessageSchema,
   snapshotMessageSchema,
+  playerVitalsMessageSchema,
+  barPurchaseResultMessageSchema,
   errorMessageSchema,
 ]);
 

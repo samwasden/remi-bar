@@ -1,7 +1,7 @@
 import { Canvas, useFrame } from '@react-three/fiber';
 import { CapsuleCollider, CuboidCollider, Physics, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import { useEffect, useMemo, useRef } from 'react';
-import { CanvasTexture, DoubleSide, RepeatWrapping, SRGBColorSpace, Vector3 } from 'three';
+import { CanvasTexture, DoubleSide, RepeatWrapping, SRGBColorSpace, Vector3, type Group } from 'three';
 import type { ServerMessage } from '@hack/protocol';
 
 const FLOOR_HALF_SIZE = 12;
@@ -10,14 +10,31 @@ const PLAYER_HEIGHT = 1.1;
 const PLAYER_SPEED = 5.2;
 const PLAYER_Y = 1.0;
 
-const FOOSBALL_TABLE_POSITION = { x: 0, y: 0.9, z: -3.5 };
-const FOOSBALL_ZONE_CENTER = { x: 0, z: -1.2 };
+const FOOSBALL_TABLE_POSITION = { x: 0, y: 0.9, z: -0.45 };
+const FOOSBALL_ZONE_CENTER = { x: 0, z: FOOSBALL_TABLE_POSITION.z + 2.3 };
 const FOOSBALL_ZONE_RADIUS = 2.3;
+const BAR_ZONE_CENTER = { x: 0, z: -7.25 };
+const BAR_ZONE_RADIUS = 2.1;
+const BAR_COUNTER_WIDTH = 9.4;
+const BAR_COUNTER_HEIGHT = 1.1;
+const BAR_COUNTER_DEPTH = 1.35;
+const BAR_COUNTER_POSITION = { x: 0, y: BAR_COUNTER_HEIGHT * 0.5, z: -8.9 };
+const BACK_WALL_Z = -11.45;
+const BACK_BAR_WIDTH = 8.7;
+const BACK_BAR_HEIGHT = 2.2;
+const BACK_BAR_DEPTH = 0.7;
+const BACK_BAR_POSITION = { x: 0, y: 1.15, z: -10.65 };
+const BARTENDER_POSITION = { x: 0, y: PLAYER_Y, z: -9.95 };
 
 const CAMERA_HEIGHT = 4.6;
 const CAMERA_DISTANCE = 6.8;
-const MATCH_CAMERA_POSITION = { x: 0, y: 4.35, z: 0.1 };
-const MATCH_LOOK_TARGET = { x: 0, y: 1.48, z: -3.5 };
+const MATCH_CAMERA_Z_OFFSET = 3.6;
+const MATCH_CAMERA_POSITION = {
+  x: FOOSBALL_TABLE_POSITION.x,
+  y: 4.35,
+  z: FOOSBALL_TABLE_POSITION.z + MATCH_CAMERA_Z_OFFSET,
+};
+const MATCH_LOOK_TARGET = { x: FOOSBALL_TABLE_POSITION.x, y: 1.48, z: FOOSBALL_TABLE_POSITION.z };
 
 const SIM_TABLE_HALF_WIDTH = 0.72;
 const SIM_TABLE_HALF_LENGTH = 1.2;
@@ -161,6 +178,7 @@ interface Position2D {
 interface BarWorldProps {
   onPlayerMove: (position: Position2D) => void;
   onNearFoosballChange: (near: boolean) => void;
+  onNearBarChange: (near: boolean) => void;
   snapshot: SnapshotPayload | null;
   localTeam: Team | null;
   matchCameraActive: boolean;
@@ -419,9 +437,7 @@ function FoosballMatchVisual(props: Pick<BarWorldProps, 'snapshot' | 'localTeam'
     return null;
   }
 
-  const matchLightsOn =
-    props.matchCameraActive &&
-    (snapshot.phase === 'countdown' || snapshot.phase === 'live' || snapshot.phase === 'goal_pause');
+  const matchLightsOn = props.matchCameraActive;
   const cornerLightPositions = [
     {
       x: FOOSBALL_TABLE_POSITION.x - (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
@@ -1017,12 +1033,13 @@ function FoosballMatchVisual(props: Pick<BarWorldProps, 'snapshot' | 'localTeam'
 function PlayerController(
   props: Pick<
     BarWorldProps,
-    'onPlayerMove' | 'onNearFoosballChange' | 'snapshot' | 'localTeam' | 'matchCameraActive'
+    'onPlayerMove' | 'onNearFoosballChange' | 'onNearBarChange' | 'snapshot' | 'localTeam' | 'matchCameraActive'
   >,
 ) {
   const bodyRef = useRef<RapierRigidBody>(null);
   const movement = useMovementState();
   const nearFoosballRef = useRef(false);
+  const nearBarRef = useRef(false);
   const cameraGoal = useMemo(() => new Vector3(), []);
   const lookTarget = useMemo(() => new Vector3(), []);
   const lookGoal = useMemo(() => new Vector3(), []);
@@ -1070,6 +1087,13 @@ function PlayerController(
       nearFoosballRef.current = nearFoosball;
       props.onNearFoosballChange(nearFoosball);
     }
+    const nearBar = !props.matchCameraActive
+      ? Math.hypot(nextX - BAR_ZONE_CENTER.x, nextZ - BAR_ZONE_CENTER.z) <= BAR_ZONE_RADIUS
+      : false;
+    if (nearBarRef.current !== nearBar) {
+      nearBarRef.current = nearBar;
+      props.onNearBarChange(nearBar);
+    }
 
     props.onPlayerMove({ x: nextX, z: nextZ });
 
@@ -1097,15 +1121,274 @@ function PlayerController(
       enabledRotations={[false, false, false]}
     >
       <CapsuleCollider args={[PLAYER_HEIGHT * 0.5, PLAYER_RADIUS]} />
-      <mesh castShadow>
-        <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />
-        <meshStandardMaterial color="#d0d0d0" metalness={0.2} roughness={0.7} />
-      </mesh>
+      {!props.matchCameraActive ? (
+        <mesh castShadow>
+          <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />
+          <meshStandardMaterial color="#d0d0d0" metalness={0.2} roughness={0.7} />
+        </mesh>
+      ) : null}
     </RigidBody>
   );
 }
 
-function BarGeometry() {
+function FullDrinkGlass(props: {
+  position: [number, number, number];
+  radius: number;
+  height: number;
+  liquidColor: string;
+}) {
+  return (
+    <group position={props.position}>
+      <mesh castShadow>
+        <cylinderGeometry args={[props.radius * 0.84, props.radius, props.height, 16, 1, true]} />
+        <meshStandardMaterial color="#deecf4" transparent opacity={0.34} roughness={0.15} metalness={0.26} />
+      </mesh>
+      <mesh position={[0, -props.height * 0.12, 0]} castShadow>
+        <cylinderGeometry args={[props.radius * 0.74, props.radius * 0.74, props.height * 0.72, 14]} />
+        <meshStandardMaterial color={props.liquidColor} roughness={0.35} metalness={0.08} />
+      </mesh>
+      <mesh position={[0, -props.height * 0.5 + 0.008, 0]} castShadow>
+        <cylinderGeometry args={[props.radius * 0.7, props.radius * 0.7, 0.016, 14]} />
+        <meshStandardMaterial color="#deecf4" transparent opacity={0.5} roughness={0.26} metalness={0.2} />
+      </mesh>
+    </group>
+  );
+}
+
+function BartenderNpc() {
+  const ref = useRef<Group>(null);
+
+  useFrame((state) => {
+    const npc = ref.current;
+    if (npc === null) {
+      return;
+    }
+
+    const time = state.clock.getElapsedTime();
+    const patrolX = Math.sin(time * 0.46) * 0.84;
+    const patrolZ = Math.cos(time * 0.32) * 0.16;
+    const bob = Math.sin(time * 1.6) * 0.014;
+
+    npc.position.set(BARTENDER_POSITION.x + patrolX, BARTENDER_POSITION.y + bob, BARTENDER_POSITION.z + patrolZ);
+    npc.rotation.y = Math.sin(time * 0.46) * 0.2;
+  });
+
+  return (
+    <group ref={ref} position={[BARTENDER_POSITION.x, BARTENDER_POSITION.y, BARTENDER_POSITION.z]}>
+      <mesh castShadow>
+        <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />
+        <meshStandardMaterial color="#d0d0d0" metalness={0.2} roughness={0.7} />
+      </mesh>
+      <mesh position={[0, 0.05, PLAYER_RADIUS * 0.77]} castShadow>
+        <boxGeometry args={[PLAYER_RADIUS * 0.96, PLAYER_HEIGHT * 0.62, PLAYER_RADIUS * 0.54]} />
+        <meshStandardMaterial color="#1f2a35" roughness={0.78} metalness={0.04} />
+      </mesh>
+      <mesh position={[0, -0.34, PLAYER_RADIUS * 0.73]} castShadow>
+        <boxGeometry args={[PLAYER_RADIUS * 0.74, PLAYER_HEIGHT * 0.26, PLAYER_RADIUS * 0.46]} />
+        <meshStandardMaterial color="#dbdedf" roughness={0.8} metalness={0.04} />
+      </mesh>
+    </group>
+  );
+}
+
+interface BarCustomerNpcProps {
+  baseX: number;
+  baseZ: number;
+  bodyColor: string;
+  outfitColor: string;
+  drinkColor: string;
+  phaseOffset: number;
+  scale?: number;
+}
+
+function BarCustomerNpc(props: BarCustomerNpcProps) {
+  const ref = useRef<Group>(null);
+  const scale = props.scale ?? 1;
+
+  useFrame((state) => {
+    const npc = ref.current;
+    if (npc === null) {
+      return;
+    }
+
+    const time = state.clock.getElapsedTime() + props.phaseOffset;
+    const swayX = Math.sin(time * 0.9) * 0.05;
+    const swayZ = Math.cos(time * 0.7) * 0.03;
+    const bob = Math.sin(time * 1.8) * 0.012;
+
+    npc.position.set(props.baseX + swayX, PLAYER_Y + bob, props.baseZ + swayZ);
+    npc.rotation.y = Math.PI + swayX * 0.5;
+  });
+
+  return (
+    <group ref={ref} scale={[scale, scale, scale]} position={[props.baseX, PLAYER_Y, props.baseZ]}>
+      <mesh castShadow>
+        <capsuleGeometry args={[PLAYER_RADIUS * 0.94, PLAYER_HEIGHT * 0.98, 10, 18]} />
+        <meshStandardMaterial color={props.bodyColor} metalness={0.16} roughness={0.74} />
+      </mesh>
+      <mesh position={[0, 0.05, PLAYER_RADIUS * 0.77]} castShadow>
+        <boxGeometry args={[PLAYER_RADIUS * 0.95, PLAYER_HEIGHT * 0.6, PLAYER_RADIUS * 0.52]} />
+        <meshStandardMaterial color={props.outfitColor} roughness={0.75} metalness={0.04} />
+      </mesh>
+      <mesh position={[0.28, 0.02, 0.35]} castShadow>
+        <capsuleGeometry args={[0.08, 0.15, 6, 8]} />
+        <meshStandardMaterial color={props.bodyColor} roughness={0.68} metalness={0.08} />
+      </mesh>
+      <FullDrinkGlass position={[0.29, -0.03, 0.38]} radius={0.062} height={0.17} liquidColor={props.drinkColor} />
+    </group>
+  );
+}
+
+type BottleProfile = 'classic' | 'longneck' | 'stubby' | 'decanter';
+
+interface RoundBottleProp {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+  liquidColor: string;
+  height: number;
+  radius: number;
+  profile: BottleProfile;
+  fill: number;
+}
+
+interface SquareBottleProp {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  depth: number;
+  liquidColor: string;
+  fill: number;
+  neckHeight: number;
+}
+
+function BarGeometry(props: { gameModeActive: boolean }) {
+  const shelfLevels = [1.08, 1.58, 2.08] as const;
+  const shelfFrontZ = BACK_BAR_POSITION.z + BACK_BAR_DEPTH * 0.5 + 0.11;
+  const counterTopY = BAR_COUNTER_POSITION.y + BAR_COUNTER_HEIGHT * 0.5 + 0.11;
+  const showBarDecor = !props.gameModeActive;
+
+  const [roundBottleProps, squareBottleProps] = useMemo(() => {
+    const liquorPalette = [
+      '#7a5a34',
+      '#6f4e2f',
+      '#6a532f',
+      '#6c4630',
+      '#5e422a',
+      '#775632',
+      '#594129',
+      '#83633a',
+      '#715338',
+      '#634932',
+      '#66553a',
+      '#754d31',
+      '#5a402d',
+      '#85643b',
+      '#5c3f2b',
+      '#6f5435',
+      '#704831',
+      '#73593a',
+      '#65472f',
+      '#7b5a34',
+    ] as const;
+    const roundProfiles: readonly BottleProfile[] = ['classic', 'longneck', 'stubby', 'decanter'];
+    const shelfRows = [
+      { key: 'row1', y: 1.22, z: -10.24, startX: -3.34, endX: 2.4, count: 30 },
+      { key: 'row2', y: 1.69, z: -10.23, startX: -3.08, endX: 2.36, count: 27 },
+      { key: 'row3', y: 2.17, z: -10.24, startX: -2.34, endX: 2.24, count: 21 },
+    ] as const;
+    const roundProps: RoundBottleProp[] = [];
+    const squareProps: SquareBottleProp[] = [];
+
+    function seededUnit(seed: number): number {
+      const value = Math.sin(seed * 127.1) * 43758.5453123;
+      return value - Math.floor(value);
+    }
+
+    shelfRows.forEach((row, rowIndex) => {
+      for (let index = 0; index < row.count; index += 1) {
+        const progress = row.count > 1 ? index / (row.count - 1) : 0.5;
+        const seedBase = rowIndex * 1000 + index * 37 + 11;
+        const x = row.startX + (row.endX - row.startX) * progress + (seededUnit(seedBase) - 0.5) * 0.07;
+        const y = row.y + (seededUnit(seedBase + 1) - 0.5) * 0.04;
+        const z = row.z + (seededUnit(seedBase + 2) - 0.5) * 0.03;
+        const liquidColor =
+          liquorPalette[Math.floor(seededUnit(seedBase + 3) * liquorPalette.length)] ?? liquorPalette[0];
+        const fill = 0.42 + seededUnit(seedBase + 4) * 0.34;
+        const heightBase = rowIndex === 2 ? 0.26 : 0.29;
+        const heightRange = rowIndex === 2 ? 0.09 : 0.13;
+        const height = heightBase + seededUnit(seedBase + 5) * heightRange;
+        const squareChance = 0.45 + rowIndex * 0.04;
+
+        if (seededUnit(seedBase + 6) < squareChance) {
+          const width = 0.082 + seededUnit(seedBase + 7) * 0.052;
+          const depth = width * (0.72 + seededUnit(seedBase + 8) * 0.34);
+          const neckHeight = 0.045 + seededUnit(seedBase + 9) * 0.045;
+          squareProps.push({
+            key: `${row.key}_square_${index}`,
+            x,
+            y,
+            z,
+            width,
+            height: height * (0.92 + seededUnit(seedBase + 10) * 0.16),
+            depth,
+            liquidColor,
+            fill,
+            neckHeight,
+          });
+        } else {
+          const radius = 0.048 + seededUnit(seedBase + 7) * 0.036;
+          const profile =
+            roundProfiles[Math.floor(seededUnit(seedBase + 8) * roundProfiles.length)] ?? 'classic';
+          roundProps.push({
+            key: `${row.key}_round_${index}`,
+            x,
+            y,
+            z,
+            liquidColor,
+            height,
+            radius,
+            profile,
+            fill,
+          });
+        }
+      }
+    });
+
+    return [roundProps, squareProps] as const;
+  }, []);
+
+  const cigaretteBoxProps = [
+    { key: 'cig_box_counter', x: 1.22, y: counterTopY, z: BAR_COUNTER_POSITION.z + 0.3, color: '#d9d5cd', width: 0.18, height: 0.08, depth: 0.11 },
+  ] as const;
+  const packCigaretteOffsets = [0] as const;
+
+  const zynTinProps = [
+    { key: 'zyn_1', x: 0.84, y: counterTopY - 0.012, z: BAR_COUNTER_POSITION.z + 0.2, color: '#f4f4f4' },
+    { key: 'zyn_2', x: 1.0, y: counterTopY - 0.012, z: BAR_COUNTER_POSITION.z + 0.2, color: '#dce5f8' },
+  ] as const;
+
+  const counterGlassProps = [
+    { key: 'glass_1', x: -1.52, z: BAR_COUNTER_POSITION.z + 0.18, radius: 0.074, height: 0.19 },
+    { key: 'glass_2', x: -1.03, z: BAR_COUNTER_POSITION.z + 0.21, radius: 0.062, height: 0.2 },
+  ] as const;
+
+  const coasterProps = [
+    { key: 'coaster_1', x: -1.52, z: BAR_COUNTER_POSITION.z + 0.18, radius: 0.084 },
+  ] as const;
+
+  const napkinProps = [
+    { key: 'napkin_1', x: 1.58, z: BAR_COUNTER_POSITION.z + 0.24, rotationY: -Math.PI * 0.15 },
+  ] as const;
+
+  const looseCigaretteProps = [
+    { key: 'loose_cig_1', x: 1.54, y: counterTopY + 0.012, z: BAR_COUNTER_POSITION.z + 0.22, rz: Math.PI * 0.12 },
+  ] as const;
+
   return (
     <>
       <mesh receiveShadow position={[0, -0.05, 0]}>
@@ -1113,7 +1396,7 @@ function BarGeometry() {
         <meshStandardMaterial color="#3a2d1e" roughness={0.9} metalness={0.08} />
       </mesh>
 
-      <mesh position={[0, 1.1, -10.9]} castShadow>
+      <mesh position={[0, 1.1, BACK_WALL_Z]} castShadow>
         <boxGeometry args={[14, 2.2, 0.5]} />
         <meshStandardMaterial color="#5e3f2a" />
       </mesh>
@@ -1133,28 +1416,348 @@ function BarGeometry() {
         <meshStandardMaterial color="#5e3f2a" />
       </mesh>
 
-      <mesh position={[0, 0.4, -7.8]} castShadow>
-        <boxGeometry args={[11, 0.8, 1.3]} />
-        <meshStandardMaterial color="#2f1d12" />
-      </mesh>
+      {showBarDecor ? (
+        <>
+          <mesh
+            position={[BAR_COUNTER_POSITION.x, BAR_COUNTER_POSITION.y, BAR_COUNTER_POSITION.z]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[BAR_COUNTER_WIDTH, BAR_COUNTER_HEIGHT, BAR_COUNTER_DEPTH]} />
+            <meshStandardMaterial color="#2d1d13" roughness={0.65} metalness={0.08} />
+          </mesh>
+          <mesh
+            position={[BAR_COUNTER_POSITION.x, BAR_COUNTER_POSITION.y + BAR_COUNTER_HEIGHT * 0.48, BAR_COUNTER_POSITION.z]}
+            castShadow
+          >
+            <boxGeometry args={[BAR_COUNTER_WIDTH, 0.09, BAR_COUNTER_DEPTH]} />
+            <meshStandardMaterial color="#5f3d25" roughness={0.46} metalness={0.22} />
+          </mesh>
+          <mesh
+            position={[BACK_BAR_POSITION.x, BACK_BAR_POSITION.y, BACK_BAR_POSITION.z]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[BACK_BAR_WIDTH, BACK_BAR_HEIGHT, BACK_BAR_DEPTH]} />
+            <meshStandardMaterial color="#3b271a" roughness={0.6} metalness={0.12} />
+          </mesh>
+          {shelfLevels.map((levelY) => (
+            <mesh key={`back-shelf-${levelY}`} position={[BACK_BAR_POSITION.x, levelY, shelfFrontZ]} castShadow>
+              <boxGeometry args={[BACK_BAR_WIDTH * 0.95, 0.07, 0.22]} />
+              <meshStandardMaterial color="#6e4a2f" roughness={0.48} metalness={0.14} />
+            </mesh>
+          ))}
+
+          <group position={[-2.9, BAR_COUNTER_POSITION.y + BAR_COUNTER_HEIGHT * 0.5 + 0.03, BAR_COUNTER_POSITION.z]}>
+            <mesh castShadow>
+              <boxGeometry args={[0.52, 0.08, 0.28]} />
+              <meshStandardMaterial color="#2a2a2a" metalness={0.4} roughness={0.35} />
+            </mesh>
+            <mesh position={[0, 0.2, 0]} castShadow>
+              <cylinderGeometry args={[0.06, 0.07, 0.4, 16]} />
+              <meshStandardMaterial color="#b4b7ba" metalness={0.74} roughness={0.22} />
+            </mesh>
+            <mesh position={[0.1, 0.41, 0]} castShadow>
+              <boxGeometry args={[0.24, 0.08, 0.16]} />
+              <meshStandardMaterial color="#c0c4c7" metalness={0.7} roughness={0.24} />
+            </mesh>
+            {[-0.08, 0, 0.08].map((tapX) => (
+              <group key={`draft-tap-${tapX}`} position={[tapX, 0.36, 0.07]}>
+                <mesh castShadow>
+                  <boxGeometry args={[0.02, 0.11, 0.02]} />
+                  <meshStandardMaterial color="#8e9498" metalness={0.72} roughness={0.24} />
+                </mesh>
+                <mesh position={[0, 0.085, 0]} castShadow>
+                  <boxGeometry args={[0.045, 0.06, 0.03]} />
+                  <meshStandardMaterial color="#9b5c2d" roughness={0.5} metalness={0.1} />
+                </mesh>
+              </group>
+            ))}
+          </group>
+
+          {roundBottleProps.map((prop) => {
+            let bodyTopScale = 0.82;
+            let bodyBottomScale = 1;
+            let neckRadiusScale = 0.3;
+            let neckHeightScale = 0.28;
+            let shoulderHeightScale = 0;
+
+            if (prop.profile === 'longneck') {
+              bodyTopScale = 0.74;
+              bodyBottomScale = 0.94;
+              neckRadiusScale = 0.24;
+              neckHeightScale = 0.36;
+            } else if (prop.profile === 'stubby') {
+              bodyTopScale = 0.9;
+              bodyBottomScale = 1.04;
+              neckRadiusScale = 0.34;
+              neckHeightScale = 0.2;
+            } else if (prop.profile === 'decanter') {
+              bodyTopScale = 0.68;
+              bodyBottomScale = 0.96;
+              neckRadiusScale = 0.2;
+              neckHeightScale = 0.24;
+              shoulderHeightScale = 0.12;
+            }
+
+            const bodyHeight = prop.height * (1 - neckHeightScale);
+            const neckHeight = prop.height * neckHeightScale;
+            const shoulderHeight = prop.height * shoulderHeightScale;
+            const bodyTopRadius = prop.radius * bodyTopScale;
+            const bodyBottomRadius = prop.radius * bodyBottomScale;
+            const neckRadius = prop.radius * neckRadiusScale;
+            const liquidHeight = Math.max(0.06, bodyHeight * prop.fill);
+            const liquidOffsetY = -bodyHeight * 0.5 + liquidHeight * 0.5 + 0.008;
+            const liquidTopRadius = bodyTopRadius * 0.76;
+            const liquidBottomRadius = bodyBottomRadius * 0.74;
+
+            return (
+              <group key={prop.key} position={[prop.x, prop.y, prop.z]}>
+                <mesh castShadow>
+                  <cylinderGeometry args={[bodyTopRadius, bodyBottomRadius, bodyHeight, 18]} />
+                  <meshStandardMaterial
+                    color="#d7e4eb"
+                    transparent
+                    opacity={0.3}
+                    roughness={0.1}
+                    metalness={0.3}
+                  />
+                </mesh>
+                <mesh position={[0, liquidOffsetY, 0]} castShadow>
+                  <cylinderGeometry args={[liquidTopRadius, liquidBottomRadius, liquidHeight, 16]} />
+                  <meshStandardMaterial color={prop.liquidColor} transparent opacity={0.75} roughness={0.38} metalness={0.08} />
+                </mesh>
+                {shoulderHeight > 0 ? (
+                  <mesh position={[0, bodyHeight * 0.5 + shoulderHeight * 0.5 - 0.004, 0]} castShadow>
+                    <cylinderGeometry args={[neckRadius * 1.45, bodyTopRadius * 0.78, shoulderHeight, 14]} />
+                    <meshStandardMaterial
+                      color="#d7e4eb"
+                      transparent
+                      opacity={0.28}
+                      roughness={0.1}
+                      metalness={0.28}
+                    />
+                  </mesh>
+                ) : null}
+                <mesh position={[0, bodyHeight * 0.5 + shoulderHeight + neckHeight * 0.5 - 0.004, 0]} castShadow>
+                  <cylinderGeometry args={[neckRadius * 0.88, neckRadius, neckHeight, 12]} />
+                  <meshStandardMaterial
+                    color="#d7e4eb"
+                    transparent
+                    opacity={0.28}
+                    roughness={0.1}
+                    metalness={0.28}
+                  />
+                </mesh>
+                {prop.fill > 0.66 ? (
+                  <mesh position={[0, bodyHeight * 0.5 + shoulderHeight + neckHeight * 0.26 - 0.004, 0]} castShadow>
+                    <cylinderGeometry args={[neckRadius * 0.72, neckRadius * 0.76, neckHeight * 0.45, 12]} />
+                    <meshStandardMaterial color={prop.liquidColor} transparent opacity={0.7} roughness={0.4} metalness={0.06} />
+                  </mesh>
+                ) : null}
+                <mesh position={[0, bodyHeight * 0.5 + shoulderHeight + neckHeight + 0.004, 0]} castShadow>
+                  <cylinderGeometry args={[neckRadius * 1.04, neckRadius * 1.04, 0.012, 10]} />
+                  <meshStandardMaterial color="#9f815b" roughness={0.68} metalness={0.06} />
+                </mesh>
+              </group>
+            );
+          })}
+
+          {squareBottleProps.map((prop, index) => {
+            const shoulderHeight = 0.025 + (index % 2) * 0.01;
+            const neckRadius = Math.min(prop.width, prop.depth) * (0.2 + (index % 3) * 0.04);
+            const liquidHeight = Math.max(0.06, prop.height * prop.fill);
+            const liquidY = -prop.height * 0.5 + liquidHeight * 0.5 + 0.009;
+
+            return (
+              <group key={prop.key} position={[prop.x, prop.y, prop.z]}>
+                <mesh castShadow>
+                  <boxGeometry args={[prop.width, prop.height, prop.depth]} />
+                  <meshStandardMaterial
+                    color="#d5e0e8"
+                    transparent
+                    opacity={0.28}
+                    roughness={0.12}
+                    metalness={0.28}
+                  />
+                </mesh>
+                <mesh position={[0, liquidY, 0]} castShadow>
+                  <boxGeometry args={[prop.width * 0.74, liquidHeight, prop.depth * 0.74]} />
+                  <meshStandardMaterial color={prop.liquidColor} transparent opacity={0.74} roughness={0.42} metalness={0.06} />
+                </mesh>
+                <mesh position={[0, prop.height * 0.5 + shoulderHeight * 0.5 - 0.004, 0]} castShadow>
+                  <boxGeometry args={[prop.width * 0.52, shoulderHeight, prop.depth * 0.52]} />
+                  <meshStandardMaterial
+                    color="#d5e0e8"
+                    transparent
+                    opacity={0.28}
+                    roughness={0.12}
+                    metalness={0.28}
+                  />
+                </mesh>
+                <mesh
+                  position={[0, prop.height * 0.5 + shoulderHeight + prop.neckHeight * 0.5 - 0.004, 0]}
+                  castShadow
+                >
+                  <cylinderGeometry args={[neckRadius * 0.9, neckRadius, prop.neckHeight, 12]} />
+                  <meshStandardMaterial
+                    color="#d5e0e8"
+                    transparent
+                    opacity={0.28}
+                    roughness={0.12}
+                    metalness={0.28}
+                  />
+                </mesh>
+                <mesh position={[0, prop.height * 0.5 + shoulderHeight + prop.neckHeight + 0.005, 0]} castShadow>
+                  <cylinderGeometry args={[neckRadius * 1.02, neckRadius * 1.02, 0.01, 10]} />
+                  <meshStandardMaterial color="#977b58" roughness={0.7} metalness={0.06} />
+                </mesh>
+              </group>
+            );
+          })}
+
+          {cigaretteBoxProps.map((prop) => (
+            <mesh key={prop.key} position={[prop.x, prop.y, prop.z]} castShadow>
+              <boxGeometry args={[prop.width, prop.height, prop.depth]} />
+              <meshStandardMaterial color={prop.color} roughness={0.58} metalness={0.08} />
+            </mesh>
+          ))}
+
+          {packCigaretteOffsets.map((offset) => (
+            <group
+              key={`pack-cigarette-${offset}`}
+              position={[1.22 + offset, counterTopY + 0.062, BAR_COUNTER_POSITION.z + 0.32]}
+              rotation={[Math.PI * 0.04, 0, offset * 2]}
+            >
+              <mesh castShadow>
+                <cylinderGeometry args={[0.009, 0.009, 0.1, 10]} />
+                <meshStandardMaterial color="#f1f0ea" roughness={0.82} metalness={0.02} />
+              </mesh>
+              <mesh position={[0, 0.042, 0]} castShadow>
+                <cylinderGeometry args={[0.0094, 0.0094, 0.024, 10]} />
+                <meshStandardMaterial color="#cd9a63" roughness={0.74} metalness={0.04} />
+              </mesh>
+            </group>
+          ))}
+
+          {zynTinProps.map((prop) => (
+            <mesh key={prop.key} position={[prop.x, prop.y, prop.z]} castShadow>
+              <cylinderGeometry args={[0.05, 0.05, 0.04, 18]} />
+              <meshStandardMaterial color={prop.color} roughness={0.52} metalness={0.2} />
+            </mesh>
+          ))}
+
+          {coasterProps.map((coaster) => (
+            <mesh key={coaster.key} position={[coaster.x, counterTopY - 0.016, coaster.z]} castShadow>
+              <cylinderGeometry args={[coaster.radius, coaster.radius, 0.006, 20]} />
+              <meshStandardMaterial color="#8e6b48" roughness={0.92} metalness={0.02} />
+            </mesh>
+          ))}
+
+          {counterGlassProps.map((glass) => (
+            <group key={glass.key} position={[glass.x, counterTopY, glass.z]}>
+              <mesh castShadow>
+                <cylinderGeometry args={[glass.radius * 0.74, glass.radius, glass.height, 16, 1, true]} />
+                <meshStandardMaterial color="#dbe8ef" transparent opacity={0.34} roughness={0.12} metalness={0.28} />
+              </mesh>
+              <mesh position={[0, -glass.height * 0.5 + 0.008, 0]} castShadow>
+                <cylinderGeometry args={[glass.radius * 0.66, glass.radius * 0.66, 0.016, 14]} />
+                <meshStandardMaterial color="#dbe8ef" transparent opacity={0.48} roughness={0.2} metalness={0.22} />
+              </mesh>
+            </group>
+          ))}
+
+          {napkinProps.map((napkin) => (
+            <mesh
+              key={napkin.key}
+              position={[napkin.x, counterTopY - 0.014, napkin.z]}
+              rotation={[-Math.PI * 0.5, napkin.rotationY, 0]}
+              castShadow
+            >
+              <planeGeometry args={[0.17, 0.15]} />
+              <meshStandardMaterial color="#e5ddcf" side={DoubleSide} roughness={0.94} metalness={0} />
+            </mesh>
+          ))}
+
+          {looseCigaretteProps.map((cigarette) => (
+            <group
+              key={cigarette.key}
+              position={[cigarette.x, cigarette.y, cigarette.z]}
+              rotation={[Math.PI * 0.5, 0, cigarette.rz]}
+            >
+              <mesh castShadow>
+                <cylinderGeometry args={[0.01, 0.01, 0.2, 10]} />
+                <meshStandardMaterial color="#f1f0ea" roughness={0.8} metalness={0.02} />
+              </mesh>
+              <mesh position={[0, 0.09, 0]} castShadow>
+                <cylinderGeometry args={[0.0105, 0.0105, 0.026, 10]} />
+                <meshStandardMaterial color="#cd9a63" roughness={0.74} metalness={0.04} />
+              </mesh>
+            </group>
+          ))}
+
+          <BartenderNpc />
+          <BarCustomerNpc
+            baseX={-2.2}
+            baseZ={-7.55}
+            bodyColor="#cdb296"
+            outfitColor="#3b4e65"
+            drinkColor="#a95f2f"
+            phaseOffset={0.4}
+            scale={1.04}
+          />
+          <BarCustomerNpc
+            baseX={0.5}
+            baseZ={-7.35}
+            bodyColor="#d3b99f"
+            outfitColor="#5f3f4b"
+            drinkColor="#d19b47"
+            phaseOffset={1.3}
+            scale={0.96}
+          />
+          <BarCustomerNpc
+            baseX={2.35}
+            baseZ={-7.62}
+            bodyColor="#c4ad95"
+            outfitColor="#385d44"
+            drinkColor="#cc7037"
+            phaseOffset={2.2}
+            scale={1.08}
+          />
+
+          <pointLight position={[-3.5, 2.1, -9.5]} intensity={4.2} distance={6.3} color="#ffc886" />
+          <pointLight position={[3.5, 2.1, -9.5]} intensity={4.2} distance={6.3} color="#ffc886" />
+        </>
+      ) : null}
 
       <mesh position={[FOOSBALL_TABLE_POSITION.x, FOOSBALL_TABLE_POSITION.y, FOOSBALL_TABLE_POSITION.z]} castShadow>
         <boxGeometry args={[TABLE_BODY_HALF_WIDTH * 2, TABLE_BODY_HALF_HEIGHT * 2, TABLE_BODY_HALF_LENGTH * 2]} />
         <meshStandardMaterial color="#2b6f46" metalness={0.12} roughness={0.6} />
       </mesh>
 
-      <mesh
-        position={[FOOSBALL_ZONE_CENTER.x, 0.03, FOOSBALL_ZONE_CENTER.z]}
-        rotation={[-Math.PI * 0.5, 0, 0]}
-      >
-        <ringGeometry args={[FOOSBALL_ZONE_RADIUS - 0.3, FOOSBALL_ZONE_RADIUS, 64]} />
-        <meshBasicMaterial color="#f2b25e" transparent opacity={0.28} />
-      </mesh>
+      {!props.gameModeActive ? (
+        <>
+          <mesh
+            position={[FOOSBALL_ZONE_CENTER.x, 0.03, FOOSBALL_ZONE_CENTER.z]}
+            rotation={[-Math.PI * 0.5, 0, 0]}
+          >
+            <ringGeometry args={[FOOSBALL_ZONE_RADIUS - 0.3, FOOSBALL_ZONE_RADIUS, 64]} />
+            <meshBasicMaterial color="#f2b25e" transparent opacity={0.28} />
+          </mesh>
+          <mesh
+            position={[BAR_ZONE_CENTER.x, 0.03, BAR_ZONE_CENTER.z]}
+            rotation={[-Math.PI * 0.5, 0, 0]}
+          >
+            <ringGeometry args={[BAR_ZONE_RADIUS - 0.26, BAR_ZONE_RADIUS, 64]} />
+            <meshBasicMaterial color="#7cc0ef" transparent opacity={0.24} />
+          </mesh>
+        </>
+      ) : null}
     </>
   );
 }
 
-function StaticColliders() {
+function StaticColliders(props: { gameModeActive: boolean }) {
   const endWallSegmentWidth = TABLE_BODY_HALF_WIDTH - GOAL_OPENING_HALF_WORLD;
   const endWallSegmentCenterX = (TABLE_BODY_HALF_WIDTH + GOAL_OPENING_HALF_WORLD) * 0.5;
   const wallSpanZHalf = TABLE_BODY_HALF_LENGTH;
@@ -1164,7 +1767,7 @@ function StaticColliders() {
   return (
     <RigidBody type="fixed" colliders={false}>
       <CuboidCollider args={[FLOOR_HALF_SIZE, 0.2, FLOOR_HALF_SIZE]} position={[0, -0.2, 0]} />
-      <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, -11.1]} />
+      <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, BACK_WALL_Z]} />
       <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, 11.1]} />
       <CuboidCollider args={[0.25, 1.4, FLOOR_HALF_SIZE]} position={[-11.1, 1.4, 0]} />
       <CuboidCollider args={[0.25, 1.4, FLOOR_HALF_SIZE]} position={[11.1, 1.4, 0]} />
@@ -1172,7 +1775,18 @@ function StaticColliders() {
         args={[TABLE_BODY_HALF_WIDTH, TABLE_BODY_HALF_HEIGHT, TABLE_BODY_HALF_LENGTH]}
         position={[FOOSBALL_TABLE_POSITION.x, FOOSBALL_TABLE_POSITION.y, FOOSBALL_TABLE_POSITION.z]}
       />
-      <CuboidCollider args={[5.5, 0.4, 0.65]} position={[0, 0.4, -7.8]} />
+      {!props.gameModeActive ? (
+        <>
+          <CuboidCollider
+            args={[BAR_COUNTER_WIDTH * 0.5, BAR_COUNTER_HEIGHT * 0.5, BAR_COUNTER_DEPTH * 0.5]}
+            position={[BAR_COUNTER_POSITION.x, BAR_COUNTER_POSITION.y, BAR_COUNTER_POSITION.z]}
+          />
+          <CuboidCollider
+            args={[BACK_BAR_WIDTH * 0.5, BACK_BAR_HEIGHT * 0.5, BACK_BAR_DEPTH * 0.5]}
+            position={[BACK_BAR_POSITION.x, BACK_BAR_POSITION.y, BACK_BAR_POSITION.z]}
+          />
+        </>
+      ) : null}
       <CuboidCollider
         args={[WALL_THICKNESS * 0.5, WALL_HEIGHT * 0.5, wallSpanZHalf]}
         position={[
@@ -1251,25 +1865,30 @@ function StaticColliders() {
 }
 
 export function BarWorld(props: BarWorldProps) {
+  const gameModeActive = props.matchCameraActive;
+  const backgroundColor = gameModeActive ? '#07070a' : '#140f0b';
+  const fogNear = gameModeActive ? 9 : 12;
+  const fogFar = gameModeActive ? 24 : 28;
+
   return (
     <Canvas camera={{ position: [0, CAMERA_HEIGHT, CAMERA_DISTANCE], fov: 52 }} shadows>
-      <color attach="background" args={['#140f0b']} />
-      <fog attach="fog" args={['#140f0b', 12, 28]} />
+      <color attach="background" args={[backgroundColor]} />
+      <fog attach="fog" args={[backgroundColor, fogNear, fogFar]} />
 
-      <hemisphereLight intensity={0.34} groundColor="#1d1410" color="#f7e6c5" />
+      <hemisphereLight intensity={gameModeActive ? 0.22 : 0.34} groundColor="#1d1410" color="#f7e6c5" />
       <spotLight
         castShadow
         position={[0, 12, 3]}
-        intensity={180}
+        intensity={gameModeActive ? 220 : 180}
         angle={0.45}
         penumbra={0.55}
         color="#f4d9ad"
       />
-      <pointLight position={[0, 3, -3]} intensity={10} color="#ffc777" />
+      <pointLight position={[0, 3, -3]} intensity={gameModeActive ? 5.2 : 10} color="#ffc777" />
 
       <Physics gravity={[0, -9.81, 0]} timeStep={1 / 60}>
-        <StaticColliders />
-        <BarGeometry />
+        <StaticColliders gameModeActive={gameModeActive} />
+        <BarGeometry gameModeActive={gameModeActive} />
         <FoosballMatchVisual
           snapshot={props.snapshot}
           localTeam={props.localTeam}
@@ -1284,6 +1903,7 @@ export function BarWorld(props: BarWorldProps) {
         <PlayerController
           onPlayerMove={props.onPlayerMove}
           onNearFoosballChange={props.onNearFoosballChange}
+          onNearBarChange={props.onNearBarChange}
           snapshot={props.snapshot}
           localTeam={props.localTeam}
           matchCameraActive={props.matchCameraActive}

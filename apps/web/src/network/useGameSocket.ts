@@ -7,6 +7,8 @@ type SocketState = 'connecting' | 'open' | 'closed';
 type RoomStatePayload = Extract<ServerMessage, { type: 'room_state' }>['payload'];
 type SnapshotPayload = Extract<ServerMessage, { type: 'snapshot' }>['payload'];
 type MatchEventPayload = Extract<ServerMessage, { type: 'match_event' }>['payload'];
+type PlayerVitalsPayload = Extract<ServerMessage, { type: 'player_vitals' }>['payload'];
+type BarPurchaseResultPayload = Extract<ServerMessage, { type: 'bar_purchase_result' }>['payload'];
 type ClientMessageType = ClientMessage['type'];
 type PayloadFor<TType extends ClientMessageType> = Extract<ClientMessage, { type: TType }>['payload'];
 
@@ -23,6 +25,8 @@ interface UseGameSocketResult {
   roomState: RoomStatePayload | null;
   latestSnapshot: SnapshotPayload | null;
   lastMatchEvent: MatchEventPayload | null;
+  playerVitals: PlayerVitalsPayload | null;
+  lastBarPurchaseResult: BarPurchaseResultPayload | null;
   latencyMs: number | null;
   lastError: string | null;
   sendHello: (nickname: string) => void;
@@ -31,6 +35,7 @@ interface UseGameSocketResult {
   leaveRoom: (roomId: string) => void;
   setReady: (roomId: string, ready: boolean) => void;
   sendPlayerInput: (payload: PayloadFor<'player_input'>) => void;
+  sendBarPurchase: (payload: PayloadFor<'bar_purchase'>) => void;
 }
 
 const RECONNECT_STORAGE_KEY = 'hack.foosball.reconnect_token';
@@ -120,6 +125,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
   const [latestSnapshot, setLatestSnapshot] = useState<SnapshotPayload | null>(null);
   const [lastMatchEvent, setLastMatchEvent] = useState<MatchEventPayload | null>(null);
+  const [playerVitals, setPlayerVitals] = useState<PlayerVitalsPayload | null>(null);
+  const [lastBarPurchaseResult, setLastBarPurchaseResult] = useState<BarPurchaseResultPayload | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
 
@@ -171,6 +178,10 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const leaveRoom = useCallback(
     (roomId: string) => {
       sendClientMessage('leave_room', { roomId });
+      setRoomState(null);
+      setLatestSnapshot(null);
+      setLastMatchEvent(null);
+      setLastBarPurchaseResult(null);
     },
     [sendClientMessage],
   );
@@ -188,6 +199,13 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const sendPlayerInput = useCallback(
     (payload: PayloadFor<'player_input'>) => {
       sendClientMessage('player_input', payload);
+    },
+    [sendClientMessage],
+  );
+
+  const sendBarPurchase = useCallback(
+    (payload: PayloadFor<'bar_purchase'>) => {
+      sendClientMessage('bar_purchase', payload);
     },
     [sendClientMessage],
   );
@@ -224,6 +242,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
       setRoomState(null);
       setLatestSnapshot(null);
       setLastMatchEvent(null);
+      setPlayerVitals(null);
+      setLastBarPurchaseResult(null);
     });
 
     socket.addEventListener('error', () => {
@@ -261,6 +281,12 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
               return;
             case 'snapshot':
               setLatestSnapshot(parsed.payload);
+              return;
+            case 'player_vitals':
+              setPlayerVitals(parsed.payload);
+              return;
+            case 'bar_purchase_result':
+              setLastBarPurchaseResult(parsed.payload);
               return;
             default: {
               const never: never = parsed;
@@ -324,6 +350,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     roomState,
     latestSnapshot,
     lastMatchEvent,
+    playerVitals,
+    lastBarPurchaseResult,
     latencyMs,
     lastError,
     sendHello,
@@ -332,5 +360,6 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     leaveRoom,
     setReady,
     sendPlayerInput,
+    sendBarPurchase,
   };
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { STARTING_CASH_CENTS, VITAL_SEGMENTS_PER_BAR } from '@hack/shared';
 import type { WebSocket } from 'ws';
 
 import { RoomManager, SessionManager } from './managers';
@@ -6,6 +7,21 @@ import { RoomManager, SessionManager } from './managers';
 function fakeSocket(): WebSocket {
   return {} as WebSocket;
 }
+
+describe('SessionManager defaults', () => {
+  it('initializes economy and vitals for new sessions', () => {
+    const sessionManager = new SessionManager();
+    const session = sessionManager.createSession(fakeSocket());
+
+    expect(session.cashCents).toBe(STARTING_CASH_CENTS);
+    expect(session.vitals).toEqual({
+      beer: VITAL_SEGMENTS_PER_BAR,
+      caffeine: VITAL_SEGMENTS_PER_BAR,
+      nicotine: VITAL_SEGMENTS_PER_BAR,
+      water: VITAL_SEGMENTS_PER_BAR,
+    });
+  });
+});
 
 describe('RoomManager reconnect handling', () => {
   it('reclaims a disconnected player slot within grace period', () => {

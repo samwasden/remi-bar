@@ -10,12 +10,20 @@ import {
   type FoosballMatchEvent,
 } from '@hack/game-foosball';
 import {
+  BAR_ITEM_CATALOG,
   FOOSBALL_GAME_ID,
+  MATCH_WIN_REWARD_CENTS,
+  MAX_BAR_PURCHASE_MESSAGES_PER_SECOND,
   MAX_INPUT_MESSAGES_PER_SECOND,
   MAX_MESSAGES_PER_SECOND,
   RECONNECT_GRACE_SECONDS,
   SERVER_TICK_RATE_HZ,
   SNAPSHOT_RATE_HZ,
+  VITAL_DECAY_INTERVAL_MS,
+  VITAL_IDS,
+  VITAL_SEGMENTS_PER_BAR,
+  type BarItemId,
+  type VitalId,
 } from '@hack/shared';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 
@@ -98,6 +106,30 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         reconnectToken: session.reconnectToken,
         reconnected,
       },
+    });
+  }
+
+  function sendPlayerVitals(session: Session): void {
+    send(session.socket, {
+      type: 'player_vitals',
+      v: PROTOCOL_VERSION,
+      ts: Date.now(),
+      payload: {
+        cashCents: session.cashCents,
+        vitals: session.vitals,
+      },
+    });
+  }
+
+  function sendBarPurchaseResult(
+    session: Session,
+    payload: Extract<ServerMessage, { type: 'bar_purchase_result' }>['payload'],
+  ): void {
+    send(session.socket, {
+      type: 'bar_purchase_result',
+      v: PROTOCOL_VERSION,
+      ts: Date.now(),
+      payload,
     });
   }
 
@@ -246,7 +278,70 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
     );
   }
 
+  function rewardMatchWinner(room: Room, event: FoosballMatchEvent): void {
+    if (event.event !== 'match_finished') {
+      return;
+    }
+
+    const winningTeam =
+      event.homeScore === event.awayScore ? null : event.homeScore > event.awayScore ? 'home' : 'away';
+    if (winningTeam === null) {
+      return;
+    }
+
+    const [homePlayer, awayPlayer] = [...room.players.values()].slice(0, 2);
+    const winnerPlayerId = winningTeam === 'home' ? homePlayer?.playerId : awayPlayer?.playerId;
+    if (winnerPlayerId === undefined) {
+      return;
+    }
+
+    const winnerSession = sessionManager.getByPlayerId(winnerPlayerId);
+    if (winnerSession === undefined) {
+      return;
+    }
+
+    winnerSession.cashCents += MATCH_WIN_REWARD_CENTS;
+    sendPlayerVitals(winnerSession);
+  }
+
+  function advanceVitalDecayForSession(session: Session, nowMs: number): boolean {
+    let changed = false;
+
+    for (const vitalId of VITAL_IDS) {
+      const intervalMs = VITAL_DECAY_INTERVAL_MS[vitalId];
+      while (nowMs >= session.nextDecayAtMs[vitalId]) {
+        session.nextDecayAtMs[vitalId] += intervalMs;
+        if (session.vitals[vitalId] > 0) {
+          session.vitals[vitalId] -= 1;
+          changed = true;
+        }
+      }
+    }
+
+    return changed;
+  }
+
+  function processPlayerVitalsDecay(nowMs: number): void {
+    for (const session of sessionManager.getSessions()) {
+      if (!advanceVitalDecayForSession(session, nowMs)) {
+        continue;
+      }
+
+      sendPlayerVitals(session);
+    }
+  }
+
+  function applyBarItemEffects(session: Session, itemId: BarItemId, nowMs: number): void {
+    const item = BAR_ITEM_CATALOG[itemId];
+    for (const [vitalId, delta] of Object.entries(item.effects) as Array<[VitalId, number]>) {
+      session.vitals[vitalId] = clamp(session.vitals[vitalId] + delta, 0, VITAL_SEGMENTS_PER_BAR);
+      session.nextDecayAtMs[vitalId] = nowMs + VITAL_DECAY_INTERVAL_MS[vitalId];
+    }
+  }
+
   function runAuthoritativeTick(nowMs: number): void {
+    processPlayerVitalsDecay(nowMs);
+
     const expiredRoomIds = roomManager.expireDisconnectedPlayers(nowMs);
     for (const roomId of expiredRoomIds) {
       broadcastRoomStateById(roomId);
@@ -278,6 +373,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
 
       const events = runtime.game.consumeMatchEvents();
       for (const event of events) {
+        rewardMatchWinner(room, event);
         broadcastMatchEvent(room, event);
       }
 
@@ -316,6 +412,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         }
 
         sendHelloAck(session, reconnected);
+        sendPlayerVitals(session);
 
         if (roomToBroadcast !== undefined) {
           broadcastRoomState(roomToBroadcast);
@@ -400,6 +497,43 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         });
         return;
       }
+      case 'bar_purchase': {
+        const nowMs = Date.now();
+        const item = BAR_ITEM_CATALOG[message.payload.itemId];
+        if (item === undefined) {
+          sendBarPurchaseResult(session, {
+            ok: false,
+            itemId: message.payload.itemId,
+            reason: 'unknown_item',
+            cashCents: session.cashCents,
+            vitals: session.vitals,
+          });
+          return;
+        }
+
+        if (session.cashCents < item.priceCents) {
+          sendBarPurchaseResult(session, {
+            ok: false,
+            itemId: message.payload.itemId,
+            reason: 'insufficient_funds',
+            cashCents: session.cashCents,
+            vitals: session.vitals,
+          });
+          return;
+        }
+
+        session.cashCents -= item.priceCents;
+        applyBarItemEffects(session, message.payload.itemId, nowMs);
+
+        sendBarPurchaseResult(session, {
+          ok: true,
+          itemId: message.payload.itemId,
+          cashCents: session.cashCents,
+          vitals: session.vitals,
+        });
+        sendPlayerVitals(session);
+        return;
+      }
       default: {
         const never: never = message;
         void never;
@@ -438,6 +572,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         windowMs: rateLimitWindowMs,
         maxMessagesPerWindow: MAX_MESSAGES_PER_SECOND,
         maxInputMessagesPerWindow: MAX_INPUT_MESSAGES_PER_SECOND,
+        maxPurchaseMessagesPerWindow: MAX_BAR_PURCHASE_MESSAGES_PER_SECOND,
       });
       if (!rateLimit.allowed) {
         sendError(session, rateLimit.code ?? 'rate_limited', rateLimit.message ?? 'Rate limit exceeded.');

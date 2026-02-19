@@ -88,6 +88,37 @@ describe('parseClientMessage', () => {
       }),
     ).toThrowError();
   });
+
+  it('parses a valid bar_purchase message', () => {
+    const parsed = parseClientMessage({
+      type: 'bar_purchase',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        itemId: 'fat_tire_beer',
+      },
+    });
+
+    expect(parsed.type).toBe('bar_purchase');
+    if (parsed.type !== 'bar_purchase') {
+      return;
+    }
+
+    expect(parsed.payload.itemId).toBe('fat_tire_beer');
+  });
+
+  it('rejects unknown bar_purchase items', () => {
+    expect(() =>
+      parseClientMessage({
+        type: 'bar_purchase',
+        v: PROTOCOL_VERSION,
+        ts: 1000,
+        payload: {
+          itemId: 'invalid-item',
+        },
+      }),
+    ).toThrowError();
+  });
 });
 
 describe('parseServerMessage', () => {
@@ -214,6 +245,78 @@ describe('parseServerMessage', () => {
           awayScore: 1,
           rods: [],
           lastProcessedSeqByPlayer: {},
+        },
+      }),
+    ).toThrowError();
+  });
+
+  it('parses a valid player_vitals message', () => {
+    const parsed = parseServerMessage({
+      type: 'player_vitals',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        cashCents: 700,
+        vitals: {
+          beer: 3,
+          caffeine: 4,
+          nicotine: 2,
+          water: 4,
+        },
+      },
+    });
+
+    expect(parsed.type).toBe('player_vitals');
+    if (parsed.type !== 'player_vitals') {
+      return;
+    }
+
+    expect(parsed.payload.cashCents).toBe(700);
+    expect(parsed.payload.vitals.nicotine).toBe(2);
+  });
+
+  it('parses a successful bar_purchase_result message', () => {
+    const parsed = parseServerMessage({
+      type: 'bar_purchase_result',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        ok: true,
+        itemId: 'coffee',
+        cashCents: 500,
+        vitals: {
+          beer: 2,
+          caffeine: 4,
+          nicotine: 2,
+          water: 3,
+        },
+      },
+    });
+
+    expect(parsed.type).toBe('bar_purchase_result');
+    if (parsed.type !== 'bar_purchase_result') {
+      return;
+    }
+
+    expect(parsed.payload.ok).toBe(true);
+  });
+
+  it('rejects failed bar_purchase_result messages without reason', () => {
+    expect(() =>
+      parseServerMessage({
+        type: 'bar_purchase_result',
+        v: PROTOCOL_VERSION,
+        ts: 1000,
+        payload: {
+          ok: false,
+          itemId: 'coffee',
+          cashCents: 500,
+          vitals: {
+            beer: 2,
+            caffeine: 4,
+            nicotine: 2,
+            water: 3,
+          },
         },
       }),
     ).toThrowError();

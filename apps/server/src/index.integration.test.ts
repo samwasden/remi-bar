@@ -1,7 +1,13 @@
 import type { AddressInfo } from 'node:net';
 
 import { PROTOCOL_VERSION, type ClientMessage, parseServerMessage, type ServerMessage } from '@hack/protocol';
-import { FOOSBALL_GAME_ID } from '@hack/shared';
+import {
+  BAR_ITEM_CATALOG,
+  FOOSBALL_GAME_ID,
+  MATCH_WIN_REWARD_CENTS,
+  STARTING_CASH_CENTS,
+  VITAL_SEGMENTS_PER_BAR,
+} from '@hack/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, type RawData, type WebSocketServer } from 'ws';
 
@@ -425,6 +431,8 @@ describe('server websocket integration', () => {
         roomId,
         ready: true,
       });
+      const homeFromMatchStart = home.messages.length;
+      const awayFromMatchStart = away.messages.length;
 
       await waitForMessage(home, 'snapshot', {
         predicate: (message) => message.payload.roomId === roomId && message.payload.phase === 'live',
@@ -444,6 +452,27 @@ describe('server websocket integration', () => {
       expect(awayFinished.payload.homeScore).toBe(finished.payload.homeScore);
       expect(awayFinished.payload.awayScore).toBe(finished.payload.awayScore);
 
+      const homeWon = finished.payload.homeScore > finished.payload.awayScore;
+      const rewardClient = homeWon ? home : away;
+      const rewardFromIndex = homeWon ? homeFromMatchStart : awayFromMatchStart;
+      const loserClient = homeWon ? away : home;
+      const loserFromIndex = homeWon ? awayFromMatchStart : homeFromMatchStart;
+
+      const rewardVitals = await waitForMessage(rewardClient, 'player_vitals', {
+        fromIndex: rewardFromIndex,
+        timeoutMs: 5_000,
+        predicate: (message) => message.payload.cashCents === STARTING_CASH_CENTS + MATCH_WIN_REWARD_CENTS,
+      });
+      expect(rewardVitals.payload.cashCents).toBe(STARTING_CASH_CENTS + MATCH_WIN_REWARD_CENTS);
+
+      const loserRewarded = loserClient.messages
+        .slice(loserFromIndex)
+        .some(
+          (message): message is Extract<ServerMessage, { type: 'player_vitals' }> =>
+            message.type === 'player_vitals' && message.payload.cashCents > STARTING_CASH_CENTS,
+        );
+      expect(loserRewarded).toBe(false);
+
       const events = home.messages
         .filter((message): message is Extract<ServerMessage, { type: 'match_event' }> => message.type === 'match_event')
         .filter((message) => message.payload.roomId === roomId)
@@ -454,6 +483,118 @@ describe('server websocket integration', () => {
       expect(events).toContain('match_finished');
     },
   );
+
+  it('sends initial player_vitals and applies bar purchases', async () => {
+    const url = startTestServer();
+    const player = await createClient(url);
+
+    sendMessage(player, 'hello', {
+      nickname: 'Buyer',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+
+    await waitForMessage(player, 'hello_ack');
+    const initialVitals = await waitForMessage(player, 'player_vitals');
+    expect(initialVitals.payload.cashCents).toBe(STARTING_CASH_CENTS);
+    expect(initialVitals.payload.vitals).toEqual({
+      beer: VITAL_SEGMENTS_PER_BAR,
+      caffeine: VITAL_SEGMENTS_PER_BAR,
+      nicotine: VITAL_SEGMENTS_PER_BAR,
+      water: VITAL_SEGMENTS_PER_BAR,
+    });
+
+    const purchaseFromIndex = player.messages.length;
+    sendMessage(player, 'bar_purchase', {
+      itemId: 'red_bull',
+    });
+
+    const successfulPurchase = await waitForMessage(player, 'bar_purchase_result', {
+      fromIndex: purchaseFromIndex,
+      predicate: (message) => message.payload.itemId === 'red_bull' && message.payload.ok,
+    });
+    expect(successfulPurchase.payload.cashCents).toBe(
+      STARTING_CASH_CENTS - BAR_ITEM_CATALOG.red_bull.priceCents,
+    );
+
+    const updatedVitals = await waitForMessage(player, 'player_vitals', {
+      fromIndex: purchaseFromIndex,
+      predicate: (message) => message.payload.cashCents === successfulPurchase.payload.cashCents,
+    });
+    expect(updatedVitals.payload.vitals.caffeine).toBe(VITAL_SEGMENTS_PER_BAR);
+
+    const secondPurchaseFromIndex = player.messages.length;
+    sendMessage(player, 'bar_purchase', {
+      itemId: 'zyn',
+    });
+    sendMessage(player, 'bar_purchase', {
+      itemId: 'zyn',
+    });
+
+    const insufficientFunds = await waitForMessage(player, 'bar_purchase_result', {
+      fromIndex: secondPurchaseFromIndex,
+      predicate: (message) => message.payload.itemId === 'zyn' && !message.payload.ok,
+    });
+    if (insufficientFunds.payload.ok) {
+      throw new Error('Expected insufficient funds purchase failure.');
+    }
+    expect(insufficientFunds.payload.reason).toBe('insufficient_funds');
+  });
+
+  it('removes the player who sends leave_room', async () => {
+    const url = startTestServer();
+    const home = await createClient(url);
+    const away = await createClient(url);
+
+    sendMessage(home, 'hello', {
+      nickname: 'Home',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+    sendMessage(away, 'hello', {
+      nickname: 'Away',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+
+    const homeAck = await waitForMessage(home, 'hello_ack');
+    const awayAck = await waitForMessage(away, 'hello_ack');
+
+    sendMessage(home, 'create_room', {
+      gameId: FOOSBALL_GAME_ID,
+    });
+    const created = await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.players.length === 1,
+    });
+    const roomId = created.payload.roomId;
+
+    sendMessage(away, 'join_room', {
+      roomId,
+      nickname: 'Away',
+    });
+    await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.roomId === roomId && message.payload.players.length === 2,
+    });
+
+    const awayFromLeave = away.messages.length;
+    sendMessage(home, 'leave_room', { roomId });
+
+    const awayAfterLeave = await waitForMessage(away, 'room_state', {
+      fromIndex: awayFromLeave,
+      predicate: (message) =>
+        message.payload.roomId === roomId &&
+        message.payload.players.length === 1 &&
+        message.payload.players[0]?.playerId === awayAck.payload.playerId,
+    });
+    expect(awayAfterLeave.payload.players[0]?.playerId).toBe(awayAck.payload.playerId);
+
+    sendMessage(home, 'set_ready', {
+      roomId,
+      ready: true,
+    });
+    const homeNotInRoom = await waitForMessage(home, 'error', {
+      predicate: (message) => message.payload.code === 'not_in_room',
+    });
+    expect(homeNotInRoom.payload.message).toContain(roomId);
+    expect(homeAck.payload.playerId).not.toBe(awayAck.payload.playerId);
+  });
 
   it('expires disconnected players after reconnect grace timeout', async () => {
     const url = startTestServer({
