@@ -1,0 +1,548 @@
+import type { AddressInfo } from 'node:net';
+
+import { PROTOCOL_VERSION, type ClientMessage, parseServerMessage, type ServerMessage } from '@hack/protocol';
+import { FOOSBALL_GAME_ID } from '@hack/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket, type RawData, type WebSocketServer } from 'ws';
+
+import { startServer, type ServerGameRuntime } from './index';
+
+interface TestClient {
+  socket: WebSocket;
+  messages: ServerMessage[];
+  closeInfo: { code: number; reason: string } | null;
+}
+
+interface WaitForMessageOptions<TType extends ServerMessage['type']> {
+  predicate?: (message: Extract<ServerMessage, { type: TType }>) => boolean;
+  timeoutMs?: number;
+  fromIndex?: number;
+}
+
+const HOME_ROD_IDS = ['home_goalie', 'home_defense', 'home_midfield', 'home_striker'] as const;
+const AWAY_ROD_IDS = ['away_goalie', 'away_defense', 'away_midfield', 'away_striker'] as const;
+const SCRIPTED_RODS = [
+  { rodId: 'home_goalie', team: 'home', z: -1, slide: 0, spin: 0 },
+  { rodId: 'home_defense', team: 'home', z: -0.66, slide: 0, spin: 0 },
+  { rodId: 'home_midfield', team: 'home', z: -0.18, slide: 0, spin: 0 },
+  { rodId: 'home_striker', team: 'home', z: 0.46, slide: 0, spin: 0 },
+  { rodId: 'away_goalie', team: 'away', z: 1, slide: 0, spin: 0 },
+  { rodId: 'away_defense', team: 'away', z: 0.66, slide: 0, spin: 0 },
+  { rodId: 'away_midfield', team: 'away', z: 0.18, slide: 0, spin: 0 },
+  { rodId: 'away_striker', team: 'away', z: -0.46, slide: 0, spin: 0 },
+] as const satisfies ReturnType<ServerGameRuntime['serializeSnapshot']>['rods'];
+
+const activeServers: WebSocketServer[] = [];
+const activeClients: TestClient[] = [];
+const textDecoder = new TextDecoder();
+
+class ScriptedMatchGame implements ServerGameRuntime {
+  private phase: ReturnType<ServerGameRuntime['serializeSnapshot']>['phase'] = 'waiting';
+  private phaseEndsAtMs: number | null = null;
+  private homeScore = 0;
+  private awayScore = 0;
+  private lastProcessedSeqByPlayer: Record<string, number> = {};
+  private pendingEvents: ReturnType<ServerGameRuntime['consumeMatchEvents']> = [];
+  private liveTicks = 0;
+  private nextGoalTeam: 'home' | 'away' = 'home';
+
+  applyInput(input: Parameters<ServerGameRuntime['applyInput']>[0]): void {
+    this.lastProcessedSeqByPlayer[input.playerId] = input.seq;
+  }
+
+  syncLobbyState(
+    homePlayerId: string | null,
+    awayPlayerId: string | null,
+    readyByPlayerId: Record<string, boolean>,
+    nowMs: number,
+  ): void {
+    const bothReady =
+      homePlayerId !== null &&
+      awayPlayerId !== null &&
+      readyByPlayerId[homePlayerId] === true &&
+      readyByPlayerId[awayPlayerId] === true;
+
+    if (!bothReady) {
+      this.phase = 'waiting';
+      this.phaseEndsAtMs = null;
+      this.homeScore = 0;
+      this.awayScore = 0;
+      this.pendingEvents = [];
+      this.liveTicks = 0;
+      this.nextGoalTeam = 'home';
+      return;
+    }
+
+    if (this.phase === 'waiting') {
+      this.phase = 'countdown';
+      this.phaseEndsAtMs = nowMs + 80;
+    }
+  }
+
+  tick(ctx: Parameters<ServerGameRuntime['tick']>[0]): void {
+    if (this.phase === 'countdown' && this.phaseEndsAtMs !== null && ctx.nowMs >= this.phaseEndsAtMs) {
+      this.phase = 'live';
+      this.phaseEndsAtMs = null;
+      this.liveTicks = 0;
+    }
+
+    if (this.phase === 'goal_pause' && this.phaseEndsAtMs !== null && ctx.nowMs >= this.phaseEndsAtMs) {
+      this.phase = 'live';
+      this.phaseEndsAtMs = null;
+      this.liveTicks = 0;
+      this.pendingEvents.push({
+        event: 'reset',
+        homeScore: this.homeScore,
+        awayScore: this.awayScore,
+      });
+    }
+
+    if (this.phase !== 'live') {
+      return;
+    }
+
+    this.liveTicks += 1;
+    if (this.liveTicks < 3) {
+      return;
+    }
+    this.liveTicks = 0;
+
+    if (this.nextGoalTeam === 'home') {
+      this.homeScore += 1;
+      this.nextGoalTeam = 'away';
+    } else {
+      this.awayScore += 1;
+      this.nextGoalTeam = 'home';
+    }
+
+    this.pendingEvents.push({
+      event: 'goal',
+      homeScore: this.homeScore,
+      awayScore: this.awayScore,
+    });
+
+    if (this.homeScore >= 5 || this.awayScore >= 5) {
+      this.phase = 'finished';
+      this.phaseEndsAtMs = null;
+      this.pendingEvents.push({
+        event: 'match_finished',
+        homeScore: this.homeScore,
+        awayScore: this.awayScore,
+      });
+      return;
+    }
+
+    this.phase = 'goal_pause';
+    this.phaseEndsAtMs = ctx.nowMs + 35;
+  }
+
+  consumeMatchEvents(): ReturnType<ServerGameRuntime['consumeMatchEvents']> {
+    const events = [...this.pendingEvents];
+    this.pendingEvents = [];
+    return events;
+  }
+
+  serializeSnapshot(): ReturnType<ServerGameRuntime['serializeSnapshot']> {
+    return {
+      phase: this.phase,
+      phaseEndsAtMs: this.phaseEndsAtMs,
+      homeScore: this.homeScore,
+      awayScore: this.awayScore,
+      ball: {
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 0,
+      },
+      rods: [...SCRIPTED_RODS],
+      lastProcessedSeqByPlayer: { ...this.lastProcessedSeqByPlayer },
+    };
+  }
+}
+
+function rawToText(raw: RawData): string {
+  if (typeof raw === 'string') {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    return Buffer.concat(raw).toString('utf8');
+  }
+  return textDecoder.decode(raw);
+}
+
+function sendMessage<TType extends ClientMessage['type']>(
+  client: TestClient,
+  type: TType,
+  payload: Extract<ClientMessage, { type: TType }>['payload'],
+): void {
+  client.socket.send(
+    JSON.stringify({
+      type,
+      v: PROTOCOL_VERSION,
+      ts: Date.now(),
+      payload,
+    }),
+  );
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function waitForMessage<TType extends ServerMessage['type']>(
+  client: TestClient,
+  type: TType,
+  options: WaitForMessageOptions<TType> = {},
+): Promise<Extract<ServerMessage, { type: TType }>> {
+  const predicate = options.predicate ?? (() => true);
+  const timeoutMs = options.timeoutMs ?? 5_000;
+  let index = options.fromIndex ?? 0;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    while (index < client.messages.length) {
+      const message = client.messages[index] as ServerMessage;
+      index += 1;
+
+      if (message.type !== type) {
+        continue;
+      }
+
+      const typed = message as Extract<ServerMessage, { type: TType }>;
+      if (predicate(typed)) {
+        return typed;
+      }
+    }
+
+    await delay(20);
+  }
+
+  throw new Error(`Timed out waiting for message type "${type}" after ${timeoutMs}ms.`);
+}
+
+async function waitForSocketClose(
+  client: TestClient,
+  timeoutMs = 5_000,
+): Promise<{ code: number; reason: string }> {
+  if (client.closeInfo !== null) {
+    return client.closeInfo;
+  }
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Timed out waiting for socket close after ${timeoutMs}ms.`));
+    }, timeoutMs);
+
+    client.socket.once('close', (code, reason) => {
+      clearTimeout(timer);
+      const closeInfo = {
+        code,
+        reason: reason.toString(),
+      };
+      client.closeInfo = closeInfo;
+      resolve(closeInfo);
+    });
+  });
+}
+
+async function createClient(url: string): Promise<TestClient> {
+  const socket = new WebSocket(url);
+  const messages: ServerMessage[] = [];
+
+  socket.on('message', (raw) => {
+    try {
+      const parsed = parseServerMessage(JSON.parse(rawToText(raw)));
+      messages.push(parsed);
+    } catch {
+      // Ignore malformed/unknown messages in tests.
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error('Timed out waiting for websocket open.'));
+    }, 5_000);
+
+    socket.once('open', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    socket.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+
+  const client: TestClient = { socket, messages, closeInfo: null };
+  socket.on('close', (code, reason) => {
+    client.closeInfo = {
+      code,
+      reason: reason.toString(),
+    };
+  });
+  activeClients.push(client);
+  return client;
+}
+
+async function closeClient(client: TestClient): Promise<void> {
+  if (client.socket.readyState === WebSocket.CLOSED) {
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      client.socket.terminate();
+      resolve();
+    }, 2_000);
+
+    client.socket.once('close', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+
+    client.socket.close();
+  });
+}
+
+async function closeServer(server: WebSocketServer): Promise<void> {
+  await new Promise<void>((resolve) => {
+    server.close(() => resolve());
+  });
+}
+
+function startTestServer(options?: Parameters<typeof startServer>[1]): string {
+  const server = startServer(0, options);
+  activeServers.push(server);
+
+  const address = server.address();
+  if (address === null || typeof address === 'string') {
+    throw new Error('WebSocket server address unavailable.');
+  }
+
+  return `ws://127.0.0.1:${(address as AddressInfo).port}`;
+}
+
+afterEach(async () => {
+  while (activeClients.length > 0) {
+    const client = activeClients.pop();
+    if (client !== undefined) {
+      await closeClient(client);
+    }
+  }
+
+  while (activeServers.length > 0) {
+    const server = activeServers.pop();
+    if (server !== undefined) {
+      await closeServer(server);
+    }
+  }
+});
+
+describe('server websocket integration', () => {
+  it(
+    'runs a complete 1v1 flow and emits a terminal match_finished event',
+    { timeout: 45_000 },
+    async () => {
+      const url = startTestServer({
+        createGame: () => new ScriptedMatchGame(),
+      });
+      const home = await createClient(url);
+      const away = await createClient(url);
+
+      sendMessage(home, 'hello', {
+        nickname: 'Home',
+        preferredGameId: FOOSBALL_GAME_ID,
+      });
+      sendMessage(away, 'hello', {
+        nickname: 'Away',
+        preferredGameId: FOOSBALL_GAME_ID,
+      });
+
+      const homeAck = await waitForMessage(home, 'hello_ack');
+      const awayAck = await waitForMessage(away, 'hello_ack');
+      expect(homeAck.payload.playerId).not.toBe(awayAck.payload.playerId);
+
+      sendMessage(home, 'create_room', {
+        gameId: FOOSBALL_GAME_ID,
+      });
+      const homeRoomCreated = await waitForMessage(home, 'room_state', {
+        predicate: (message) => message.payload.players.length === 1,
+      });
+      const roomId = homeRoomCreated.payload.roomId;
+
+      const fromHomeJoin = home.messages.length;
+      const fromAwayJoin = away.messages.length;
+      sendMessage(away, 'join_room', {
+        roomId,
+        nickname: 'Away',
+      });
+      await waitForMessage(home, 'room_state', {
+        fromIndex: fromHomeJoin,
+        predicate: (message) =>
+          message.payload.roomId === roomId &&
+          message.payload.players.length === 2 &&
+          message.payload.players.every((player) => player.connected),
+      });
+      await waitForMessage(away, 'room_state', {
+        fromIndex: fromAwayJoin,
+        predicate: (message) =>
+          message.payload.roomId === roomId &&
+          message.payload.players.length === 2 &&
+          message.payload.players.every((player) => player.connected),
+      });
+
+      let seq = 0;
+      for (const rodId of HOME_ROD_IDS) {
+        seq += 1;
+        sendMessage(home, 'player_input', {
+          roomId,
+          seq,
+          rodId,
+          slide: 1,
+          spin: 0,
+        });
+      }
+
+      let awaySeq = 0;
+      for (const rodId of AWAY_ROD_IDS) {
+        awaySeq += 1;
+        sendMessage(away, 'player_input', {
+          roomId,
+          seq: awaySeq,
+          rodId,
+          slide: 1,
+          spin: 0,
+        });
+      }
+
+      sendMessage(home, 'set_ready', {
+        roomId,
+        ready: true,
+      });
+      sendMessage(away, 'set_ready', {
+        roomId,
+        ready: true,
+      });
+
+      await waitForMessage(home, 'snapshot', {
+        predicate: (message) => message.payload.roomId === roomId && message.payload.phase === 'live',
+        timeoutMs: 12_000,
+      });
+
+      const finished = await waitForMessage(home, 'match_event', {
+        predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'match_finished',
+        timeoutMs: 35_000,
+      });
+      expect(finished.payload.homeScore >= 5 || finished.payload.awayScore >= 5).toBe(true);
+
+      const awayFinished = await waitForMessage(away, 'match_event', {
+        predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'match_finished',
+        timeoutMs: 5_000,
+      });
+      expect(awayFinished.payload.homeScore).toBe(finished.payload.homeScore);
+      expect(awayFinished.payload.awayScore).toBe(finished.payload.awayScore);
+
+      const events = home.messages
+        .filter((message): message is Extract<ServerMessage, { type: 'match_event' }> => message.type === 'match_event')
+        .filter((message) => message.payload.roomId === roomId)
+        .map((message) => message.payload.event);
+
+      expect(events).toContain('goal');
+      expect(events).toContain('reset');
+      expect(events).toContain('match_finished');
+    },
+  );
+
+  it('expires disconnected players after reconnect grace timeout', async () => {
+    const url = startTestServer({
+      reconnectGraceMs: 350,
+    });
+
+    const home = await createClient(url);
+    const away = await createClient(url);
+
+    sendMessage(home, 'hello', {
+      nickname: 'Home',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+    sendMessage(away, 'hello', {
+      nickname: 'Away',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+
+    const homeAck = await waitForMessage(home, 'hello_ack');
+    const awayAck = await waitForMessage(away, 'hello_ack');
+
+    sendMessage(home, 'create_room', {
+      gameId: FOOSBALL_GAME_ID,
+    });
+    const createState = await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.players.length === 1,
+    });
+    const roomId = createState.payload.roomId;
+
+    sendMessage(away, 'join_room', {
+      roomId,
+      nickname: 'Away',
+    });
+    await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.roomId === roomId && message.payload.players.length === 2,
+    });
+
+    const beforeDisconnect = home.messages.length;
+    await closeClient(away);
+
+    await waitForMessage(home, 'room_state', {
+      fromIndex: beforeDisconnect,
+      timeoutMs: 3_000,
+      predicate: (message) =>
+        message.payload.roomId === roomId &&
+        message.payload.players.some(
+          (player) => player.playerId === awayAck.payload.playerId && player.connected === false,
+        ),
+    });
+
+    const expiredState = await waitForMessage(home, 'room_state', {
+      timeoutMs: 4_000,
+      predicate: (message) =>
+        message.payload.roomId === roomId &&
+        message.payload.players.length === 1 &&
+        message.payload.players[0]?.playerId === homeAck.payload.playerId,
+    });
+
+    expect(expiredState.payload.players[0]?.connected).toBe(true);
+  });
+
+  it('rate-limits abusive message bursts and closes the connection', async () => {
+    const url = startTestServer({
+      maxRateLimitViolations: 2,
+    });
+    const client = await createClient(url);
+
+    sendMessage(client, 'hello', {
+      nickname: 'AbuseTest',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+    await waitForMessage(client, 'hello_ack');
+
+    const fromBurst = client.messages.length;
+    for (let index = 0; index < 180; index += 1) {
+      sendMessage(client, 'ping', {
+        nonce: `n-${index}`,
+      });
+    }
+
+    const rateLimited = await waitForMessage(client, 'error', {
+      fromIndex: fromBurst,
+      timeoutMs: 5_000,
+      predicate: (message) => message.payload.code === 'rate_limited',
+    });
+    expect(rateLimited.payload.message.length).toBeGreaterThan(0);
+
+    const closed = await waitForSocketClose(client, 5_000);
+    expect(closed.code).toBe(1008);
+    expect(closed.reason).toBe('rate_limited');
+  });
+});

@@ -1,0 +1,1294 @@
+import { Canvas, useFrame } from '@react-three/fiber';
+import { CapsuleCollider, CuboidCollider, Physics, RigidBody, type RapierRigidBody } from '@react-three/rapier';
+import { useEffect, useMemo, useRef } from 'react';
+import { CanvasTexture, DoubleSide, RepeatWrapping, SRGBColorSpace, Vector3 } from 'three';
+import type { ServerMessage } from '@hack/protocol';
+
+const FLOOR_HALF_SIZE = 12;
+const PLAYER_RADIUS = 0.45;
+const PLAYER_HEIGHT = 1.1;
+const PLAYER_SPEED = 5.2;
+const PLAYER_Y = 1.0;
+
+const FOOSBALL_TABLE_POSITION = { x: 0, y: 0.9, z: -3.5 };
+const FOOSBALL_ZONE_CENTER = { x: 0, z: -1.2 };
+const FOOSBALL_ZONE_RADIUS = 2.3;
+
+const CAMERA_HEIGHT = 4.6;
+const CAMERA_DISTANCE = 6.8;
+const MATCH_CAMERA_POSITION = { x: 0, y: 4.35, z: 0.1 };
+const MATCH_LOOK_TARGET = { x: 0, y: 1.48, z: -3.5 };
+
+const SIM_TABLE_HALF_WIDTH = 0.72;
+const SIM_TABLE_HALF_LENGTH = 1.2;
+const TABLE_BODY_HALF_WIDTH = 0.8;
+const TABLE_BODY_HALF_LENGTH = 1.45;
+const TABLE_BODY_HALF_HEIGHT = 0.6;
+const WALL_THICKNESS = 0.055;
+const WALL_HEIGHT = 0.168;
+const PLAYFIELD_HALF_WIDTH_WORLD = TABLE_BODY_HALF_WIDTH - WALL_THICKNESS;
+const PLAYFIELD_HALF_LENGTH_WORLD = TABLE_BODY_HALF_LENGTH - WALL_THICKNESS;
+const PLAYFIELD_Y = FOOSBALL_TABLE_POSITION.y + TABLE_BODY_HALF_HEIGHT + 0.01;
+const GOAL_OPENING_HALF_WORLD = (0.22 / SIM_TABLE_HALF_WIDTH) * PLAYFIELD_HALF_WIDTH_WORLD;
+const GOAL_DEPTH = 0.1;
+const GOAL_HEIGHT = WALL_HEIGHT;
+const GOAL_FRAME_THICKNESS = 0.008;
+const GOAL_NET_LINE_THICKNESS = 0.003;
+const GOAL_NET_COLUMNS = 14;
+const GOAL_NET_ROWS = 6;
+const GOAL_NET_DEPTH_COLUMNS = 5;
+const ROD_Y_OFFSET = 0.145;
+const FIGURE_Y_OFFSET = 0.21;
+const BALL_Y_OFFSET = 0.105;
+const BALL_RADIUS_VISUAL = 0.04;
+const ROD_RADIUS = 0.012;
+const ROD_OVERHANG = 1.2;
+const ROD_HANDLE_RADIUS = 0.02;
+const ROD_HANDLE_LENGTH = 0.2;
+const ROD_HANDLE_INSET = 0;
+const FIGURE_WIDTH = 0.049;
+const FIGURE_HEIGHT = 0.156;
+const FIGURE_DEPTH = 0.033;
+const CORNER_LIGHT_POST_HEIGHT = 0.66;
+const CORNER_LIGHT_PANEL_WIDTH = 0.2;
+const CORNER_LIGHT_PANEL_HEIGHT = 0.12;
+const CORNER_LIGHT_PANEL_DEPTH = 0.022;
+const CORNER_LIGHT_PANEL_GAP = 0.03;
+const CORNER_LIGHT_BULB_ROWS = 3;
+const CORNER_LIGHT_BULB_COLUMNS = 3;
+const CORNER_LIGHT_BULB_RADIUS = 0.011;
+const CORNER_LIGHT_PANEL_TILT = 0.35;
+const CHECKER_COLUMNS = 8;
+const CHECKER_ROWS = 12;
+const FIELD_LINE_WIDTH = 0.011;
+const SCOREBOARD_POSITION = {
+  x: FOOSBALL_TABLE_POSITION.x,
+  y: PLAYFIELD_Y + 0.84,
+  z: FOOSBALL_TABLE_POSITION.z - TABLE_BODY_HALF_LENGTH - GOAL_DEPTH - 0.03,
+};
+const SCOREBOARD_WIDTH = 1.38;
+const SCOREBOARD_HEIGHT = 0.5;
+const SCOREBOARD_DEPTH = 0.08;
+const SCOREBOARD_DISPLAY_WIDTH = 1.16;
+const SCOREBOARD_DISPLAY_HEIGHT = 0.34;
+
+type SegmentName = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g';
+const DIGIT_SEGMENTS: Record<string, SegmentName[]> = {
+  '0': ['a', 'b', 'c', 'd', 'e', 'f'],
+  '1': ['b', 'c'],
+  '2': ['a', 'b', 'g', 'e', 'd'],
+  '3': ['a', 'b', 'g', 'c', 'd'],
+  '4': ['f', 'g', 'b', 'c'],
+  '5': ['a', 'f', 'g', 'c', 'd'],
+  '6': ['a', 'f', 'g', 'e', 'c', 'd'],
+  '7': ['a', 'b', 'c'],
+  '8': ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+  '9': ['a', 'b', 'c', 'd', 'f', 'g'],
+};
+
+const DIGIT_SEGMENT_LAYOUT: Record<SegmentName, { position: [number, number, number]; size: [number, number, number] }> = {
+  a: { position: [0, 0.095, 0], size: [0.072, 0.015, 0.012] },
+  b: { position: [0.04, 0.048, 0], size: [0.015, 0.07, 0.012] },
+  c: { position: [0.04, -0.048, 0], size: [0.015, 0.07, 0.012] },
+  d: { position: [0, -0.095, 0], size: [0.072, 0.015, 0.012] },
+  e: { position: [-0.04, -0.048, 0], size: [0.015, 0.07, 0.012] },
+  f: { position: [-0.04, 0.048, 0], size: [0.015, 0.07, 0.012] },
+  g: { position: [0, 0, 0], size: [0.072, 0.015, 0.012] },
+};
+const DOT_MATRIX_COLUMNS = 5;
+const DOT_MATRIX_ROWS = 7;
+const DOT_MATRIX_GLYPHS: Record<string, readonly string[]> = {
+  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
+  C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'],
+  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+  F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
+  G: ['01111', '10000', '10000', '10011', '10001', '10001', '01111'],
+  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+  I: ['11111', '00100', '00100', '00100', '00100', '00100', '11111'],
+  J: ['00001', '00001', '00001', '00001', '10001', '10001', '01110'],
+  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
+  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+  M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
+  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+  P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
+  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
+  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+  V: ['10001', '10001', '10001', '10001', '10001', '01010', '00100'],
+  W: ['10001', '10001', '10001', '10101', '10101', '10101', '01010'],
+  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
+  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
+  Z: ['11111', '00001', '00010', '00100', '01000', '10000', '11111'],
+  '0': ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
+  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  '2': ['01110', '10001', '00001', '00010', '00100', '01000', '11111'],
+  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
+  '5': ['11111', '10000', '10000', '11110', '00001', '00001', '11110'],
+  '6': ['01110', '10000', '10000', '11110', '10001', '10001', '01110'],
+  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
+  '-': ['00000', '00000', '00000', '11111', '00000', '00000', '00000'],
+  '?': ['01110', '10001', '00001', '00010', '00100', '00000', '00100'],
+  ' ': ['00000', '00000', '00000', '00000', '00000', '00000', '00000'],
+};
+
+type SnapshotPayload = Extract<ServerMessage, { type: 'snapshot' }>['payload'];
+type Team = 'home' | 'away';
+
+const ROD_FIGURE_OFFSETS: Record<string, number[]> = {
+  home_goalie: [0],
+  home_defense: [-0.25, 0.25],
+  home_midfield: [-0.38, 0, 0.38],
+  home_striker: [-0.34, 0, 0.34],
+  away_goalie: [0],
+  away_defense: [-0.25, 0.25],
+  away_midfield: [-0.38, 0, 0.38],
+  away_striker: [-0.34, 0, 0.34],
+};
+
+interface Position2D {
+  x: number;
+  z: number;
+}
+
+interface BarWorldProps {
+  onPlayerMove: (position: Position2D) => void;
+  onNearFoosballChange: (near: boolean) => void;
+  snapshot: SnapshotPayload | null;
+  localTeam: Team | null;
+  matchCameraActive: boolean;
+  homePlayerName: string;
+  awayPlayerName: string;
+}
+
+interface MovementState {
+  forward: boolean;
+  back: boolean;
+  left: boolean;
+  right: boolean;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function useMovementState() {
+  const movement = useRef<MovementState>({
+    forward: false,
+    back: false,
+    left: false,
+    right: false,
+  });
+
+  useEffect(() => {
+    function setKey(code: string, pressed: boolean): void {
+      switch (code) {
+        case 'KeyW':
+        case 'ArrowUp':
+          movement.current.forward = pressed;
+          return;
+        case 'KeyS':
+        case 'ArrowDown':
+          movement.current.back = pressed;
+          return;
+        case 'KeyA':
+        case 'ArrowLeft':
+          movement.current.left = pressed;
+          return;
+        case 'KeyD':
+        case 'ArrowRight':
+          movement.current.right = pressed;
+          return;
+        default:
+          return;
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => setKey(event.code, true);
+    const onKeyUp = (event: KeyboardEvent) => setKey(event.code, false);
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  return movement;
+}
+
+function simToWorldX(simX: number): number {
+  return FOOSBALL_TABLE_POSITION.x + (simX / SIM_TABLE_HALF_WIDTH) * PLAYFIELD_HALF_WIDTH_WORLD;
+}
+
+function simToWorldZ(simZ: number): number {
+  return FOOSBALL_TABLE_POSITION.z + (simZ / SIM_TABLE_HALF_LENGTH) * PLAYFIELD_HALF_LENGTH_WORLD;
+}
+
+function formatScore(value: number): string {
+  const clamped = Math.max(0, Math.min(99, Math.floor(value)));
+  return clamped.toString().padStart(2, '0');
+}
+
+function toDigitalName(name: string, fallback: string): string {
+  const source = name.trim().length === 0 ? fallback : name;
+  return source
+    .toUpperCase()
+    .replace(/[^A-Z0-9 -]/g, '?')
+    .slice(0, 8);
+}
+
+function dotMatrixGlyphFor(character: string): readonly string[] {
+  const glyph = DOT_MATRIX_GLYPHS[character];
+  if (glyph !== undefined) {
+    return glyph;
+  }
+  const fallback = DOT_MATRIX_GLYPHS['?'];
+  if (fallback !== undefined) {
+    return fallback;
+  }
+  return ['00000', '00000', '00000', '00000', '00000', '00000', '00000'];
+}
+
+function DotMatrixLabel(props: {
+  text: string;
+  position: [number, number, number];
+  align: 'left' | 'center' | 'right';
+  pixelSize?: number;
+}) {
+  const pixelSize = props.pixelSize ?? 0.008;
+  const depth = 0.008;
+  const gapUnits = 1;
+  const characters = Array.from(props.text);
+  const totalUnits =
+    characters.length === 0
+      ? 0
+      : characters.length * DOT_MATRIX_COLUMNS + (characters.length - 1) * gapUnits;
+
+  let startX = pixelSize * 0.5;
+  if (props.align === 'center') {
+    startX = -((totalUnits - 1) * pixelSize) * 0.5;
+  } else if (props.align === 'right') {
+    startX = -(totalUnits - 1) * pixelSize - pixelSize * 0.5;
+  }
+  const startY = ((DOT_MATRIX_ROWS - 1) * pixelSize) * 0.5;
+
+  return (
+    <group position={props.position}>
+      {characters.map((character, characterIndex) => {
+        const glyph = dotMatrixGlyphFor(character);
+        const characterOffsetUnits = characterIndex * (DOT_MATRIX_COLUMNS + gapUnits);
+
+        return glyph.map((rowData, row) =>
+          rowData.split('').map((cell, column) => {
+            if (cell !== '1') {
+              return null;
+            }
+            const x = startX + (characterOffsetUnits + column) * pixelSize;
+            const y = startY - row * pixelSize;
+            return (
+              <mesh key={`name-${characterIndex}-${row}-${column}`} position={[x, y, 0]}>
+                <boxGeometry args={[pixelSize * 0.92, pixelSize * 0.92, depth]} />
+                <meshStandardMaterial
+                  color="#b6ff8f"
+                  emissive="#86ff54"
+                  emissiveIntensity={0.8}
+                  roughness={0.3}
+                  metalness={0.1}
+                />
+              </mesh>
+            );
+          }),
+        );
+      })}
+    </group>
+  );
+}
+
+function SevenSegmentDigit(props: { digit: string; position: [number, number, number] }) {
+  const activeSegments = new Set(DIGIT_SEGMENTS[props.digit] ?? []);
+
+  return (
+    <group position={props.position}>
+      {(Object.entries(DIGIT_SEGMENT_LAYOUT) as Array<
+        [SegmentName, { position: [number, number, number]; size: [number, number, number] }]
+      >).map(([segmentName, layout]) => {
+        const enabled = activeSegments.has(segmentName);
+        return (
+          <mesh key={segmentName} position={layout.position}>
+            <boxGeometry args={layout.size} />
+            <meshStandardMaterial
+              color={enabled ? '#b6ff8f' : '#243428'}
+              emissive={enabled ? '#86ff54' : '#121f16'}
+              emissiveIntensity={enabled ? 0.9 : 0.18}
+              roughness={0.4}
+              metalness={0.16}
+            />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
+function DigitalScorePair(props: { score: number; position: [number, number, number] }) {
+  const padded = formatScore(props.score);
+  const leftDigit = padded[0] ?? '0';
+  const rightDigit = padded[1] ?? '0';
+
+  return (
+    <group position={props.position}>
+      <SevenSegmentDigit digit={leftDigit} position={[-0.06, 0, 0]} />
+      <SevenSegmentDigit digit={rightDigit} position={[0.06, 0, 0]} />
+    </group>
+  );
+}
+
+function FoosballScoreboardHud(
+  props: Pick<BarWorldProps, 'snapshot' | 'matchCameraActive' | 'homePlayerName' | 'awayPlayerName'>,
+) {
+  const { snapshot, matchCameraActive, homePlayerName, awayPlayerName } = props;
+  if (snapshot === null || !matchCameraActive) {
+    return null;
+  }
+
+  const scanlineCount = 13;
+  const homeLabel = toDigitalName(homePlayerName, 'HOME');
+  const awayLabel = toDigitalName(awayPlayerName, 'AWAY');
+
+  return (
+    <group position={[SCOREBOARD_POSITION.x, SCOREBOARD_POSITION.y, SCOREBOARD_POSITION.z]}>
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[SCOREBOARD_WIDTH, SCOREBOARD_HEIGHT, SCOREBOARD_DEPTH]} />
+        <meshStandardMaterial color="#111111" emissive="#1a1a1a" emissiveIntensity={0.14} metalness={0.28} roughness={0.36} />
+      </mesh>
+
+      <mesh position={[0, 0, SCOREBOARD_DEPTH * 0.5 + 0.003]}>
+        <boxGeometry args={[SCOREBOARD_DISPLAY_WIDTH, SCOREBOARD_DISPLAY_HEIGHT, 0.012]} />
+        <meshStandardMaterial color="#0a120d" emissive="#08140d" emissiveIntensity={0.32} metalness={0.08} roughness={0.5} />
+      </mesh>
+
+      {Array.from({ length: scanlineCount }, (_, index) => {
+        const t = scanlineCount <= 1 ? 0 : index / (scanlineCount - 1);
+        const y = SCOREBOARD_DISPLAY_HEIGHT * 0.5 - t * SCOREBOARD_DISPLAY_HEIGHT;
+        return (
+          <mesh key={`scoreboard-scanline-${index}`} position={[0, y, SCOREBOARD_DEPTH * 0.5 + 0.012]}>
+            <boxGeometry args={[SCOREBOARD_DISPLAY_WIDTH * 0.98, 0.0022, 0.003]} />
+            <meshStandardMaterial color="#1d2f21" emissive="#1f3524" emissiveIntensity={0.18} roughness={0.9} metalness={0.02} />
+          </mesh>
+        );
+      })}
+
+      <mesh position={[0, SCOREBOARD_HEIGHT * 0.18, SCOREBOARD_DEPTH * 0.5 + 0.018]}>
+        <boxGeometry args={[0.18, 0.01, 0.01]} />
+        <meshStandardMaterial color="#3b4a3c" emissive="#36543d" emissiveIntensity={0.28} roughness={0.55} />
+      </mesh>
+
+      <group position={[0, -0.01, SCOREBOARD_DEPTH * 0.5 + 0.021]}>
+        <DigitalScorePair score={snapshot.homeScore} position={[-0.25, -0.012, 0]} />
+        <DigitalScorePair score={snapshot.awayScore} position={[0.25, -0.012, 0]} />
+
+        <mesh position={[0, 0.027, 0]}>
+          <boxGeometry args={[0.015, 0.015, 0.01]} />
+          <meshStandardMaterial color="#9eed77" emissive="#76eb4f" emissiveIntensity={0.75} roughness={0.28} />
+        </mesh>
+        <mesh position={[0, -0.046, 0]}>
+          <boxGeometry args={[0.015, 0.015, 0.01]} />
+          <meshStandardMaterial color="#9eed77" emissive="#76eb4f" emissiveIntensity={0.75} roughness={0.28} />
+        </mesh>
+
+        <DotMatrixLabel text={homeLabel} align="center" pixelSize={0.0068} position={[-0.25, 0.135, 0.004]} />
+        <DotMatrixLabel text={awayLabel} align="center" pixelSize={0.0068} position={[0.25, 0.135, 0.004]} />
+      </group>
+    </group>
+  );
+}
+
+function FoosballMatchVisual(props: Pick<BarWorldProps, 'snapshot' | 'localTeam' | 'matchCameraActive'>) {
+  const { snapshot, localTeam } = props;
+  if (snapshot === null) {
+    return null;
+  }
+
+  const matchLightsOn =
+    props.matchCameraActive &&
+    (snapshot.phase === 'countdown' || snapshot.phase === 'live' || snapshot.phase === 'goal_pause');
+  const cornerLightPositions = [
+    {
+      x: FOOSBALL_TABLE_POSITION.x - (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+      z: FOOSBALL_TABLE_POSITION.z - (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+    },
+    {
+      x: FOOSBALL_TABLE_POSITION.x + (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+      z: FOOSBALL_TABLE_POSITION.z - (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+    },
+    {
+      x: FOOSBALL_TABLE_POSITION.x - (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+      z: FOOSBALL_TABLE_POSITION.z + (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+    },
+    {
+      x: FOOSBALL_TABLE_POSITION.x + (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+      z: FOOSBALL_TABLE_POSITION.z + (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+    },
+  ];
+
+  const railSpanZ = TABLE_BODY_HALF_LENGTH * 2;
+  const endWallSegmentWidth = TABLE_BODY_HALF_WIDTH - GOAL_OPENING_HALF_WORLD;
+  const endWallSegmentCenterX = (TABLE_BODY_HALF_WIDTH + GOAL_OPENING_HALF_WORLD) * 0.5;
+  const lineHeight = 0.003;
+  const lineY = PLAYFIELD_Y + 0.006;
+  const fieldInset = FIELD_LINE_WIDTH * 1.4;
+  const fieldMinX = FOOSBALL_TABLE_POSITION.x - PLAYFIELD_HALF_WIDTH_WORLD + fieldInset;
+  const fieldMaxX = FOOSBALL_TABLE_POSITION.x + PLAYFIELD_HALF_WIDTH_WORLD - fieldInset;
+  const fieldMinZ = FOOSBALL_TABLE_POSITION.z - PLAYFIELD_HALF_LENGTH_WORLD + fieldInset;
+  const fieldMaxZ = FOOSBALL_TABLE_POSITION.z + PLAYFIELD_HALF_LENGTH_WORLD - fieldInset;
+  const fieldSpanX = fieldMaxX - fieldMinX;
+  const fieldSpanZ = fieldMaxZ - fieldMinZ;
+  const centerCircleRadius = PLAYFIELD_HALF_WIDTH_WORLD * 0.27;
+  const penaltyDepth = PLAYFIELD_HALF_LENGTH_WORLD * 0.34;
+  const penaltyHalfWidth = PLAYFIELD_HALF_WIDTH_WORLD * 0.58;
+  const goalBoxDepth = PLAYFIELD_HALF_LENGTH_WORLD * 0.17;
+  const goalBoxHalfWidth = PLAYFIELD_HALF_WIDTH_WORLD * 0.3;
+  const penaltySpotOffset = PLAYFIELD_HALF_LENGTH_WORLD * 0.23;
+  const cornerLightBaseY = PLAYFIELD_Y + WALL_HEIGHT;
+  const tableRotationY = localTeam === 'home' ? Math.PI : 0;
+  const checkerTexture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const context = canvas.getContext('2d');
+    if (context !== null) {
+      context.fillStyle = '#4aa866';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = '#68c383';
+      context.fillRect(0, 0, canvas.width * 0.5, canvas.height * 0.5);
+      context.fillRect(canvas.width * 0.5, canvas.height * 0.5, canvas.width * 0.5, canvas.height * 0.5);
+    }
+
+    const texture = new CanvasTexture(canvas);
+    texture.colorSpace = SRGBColorSpace;
+    texture.wrapS = RepeatWrapping;
+    texture.wrapT = RepeatWrapping;
+    texture.repeat.set(CHECKER_COLUMNS * 0.5, CHECKER_ROWS * 0.5);
+    texture.needsUpdate = true;
+    return texture;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      checkerTexture.dispose();
+    };
+  }, [checkerTexture]);
+
+  return (
+    <group
+      position={[FOOSBALL_TABLE_POSITION.x, 0, FOOSBALL_TABLE_POSITION.z]}
+      rotation={[0, tableRotationY, 0]}
+    >
+      <group position={[-FOOSBALL_TABLE_POSITION.x, 0, -FOOSBALL_TABLE_POSITION.z]}>
+        <group>
+      <mesh
+        position={[FOOSBALL_TABLE_POSITION.x, PLAYFIELD_Y + 0.001, FOOSBALL_TABLE_POSITION.z]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+        receiveShadow
+      >
+        <planeGeometry args={[PLAYFIELD_HALF_WIDTH_WORLD * 2, PLAYFIELD_HALF_LENGTH_WORLD * 2]} />
+        <meshStandardMaterial
+          color="#5bb876"
+          map={checkerTexture}
+          roughness={0.6}
+          metalness={0.04}
+        />
+      </mesh>
+
+      <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY, fieldMinZ]}>
+        <boxGeometry args={[fieldSpanX, lineHeight, FIELD_LINE_WIDTH]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+      <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY, fieldMaxZ]}>
+        <boxGeometry args={[fieldSpanX, lineHeight, FIELD_LINE_WIDTH]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+      <mesh position={[fieldMinX, lineY, FOOSBALL_TABLE_POSITION.z]}>
+        <boxGeometry args={[FIELD_LINE_WIDTH, lineHeight, fieldSpanZ]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+      <mesh position={[fieldMaxX, lineY, FOOSBALL_TABLE_POSITION.z]}>
+        <boxGeometry args={[FIELD_LINE_WIDTH, lineHeight, fieldSpanZ]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+      <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY, FOOSBALL_TABLE_POSITION.z]}>
+        <boxGeometry args={[fieldSpanX, lineHeight, FIELD_LINE_WIDTH]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+      <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY, FOOSBALL_TABLE_POSITION.z]} rotation={[-Math.PI * 0.5, 0, 0]}>
+        <ringGeometry args={[centerCircleRadius - FIELD_LINE_WIDTH * 0.5, centerCircleRadius + FIELD_LINE_WIDTH * 0.5, 64]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+      <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY + lineHeight * 0.5, FOOSBALL_TABLE_POSITION.z]}>
+        <cylinderGeometry args={[FIELD_LINE_WIDTH * 0.55, FIELD_LINE_WIDTH * 0.55, lineHeight, 18]} />
+        <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+      </mesh>
+
+      {([-1, 1] as const).map((direction) => {
+        const goalLineZ = FOOSBALL_TABLE_POSITION.z + direction * (PLAYFIELD_HALF_LENGTH_WORLD - fieldInset);
+        const penaltyFrontZ = goalLineZ - direction * penaltyDepth;
+        const goalBoxFrontZ = goalLineZ - direction * goalBoxDepth;
+        const penaltySpanZ = Math.abs(goalLineZ - penaltyFrontZ);
+        const goalBoxSpanZ = Math.abs(goalLineZ - goalBoxFrontZ);
+        const penaltySideCenterZ = (goalLineZ + penaltyFrontZ) * 0.5;
+        const goalBoxSideCenterZ = (goalLineZ + goalBoxFrontZ) * 0.5;
+        const penaltySpotZ = goalLineZ - direction * penaltySpotOffset;
+
+        return (
+          <group key={`field-markings-${direction}`}>
+            <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY, penaltyFrontZ]}>
+              <boxGeometry args={[penaltyHalfWidth * 2, lineHeight, FIELD_LINE_WIDTH]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh position={[FOOSBALL_TABLE_POSITION.x - penaltyHalfWidth, lineY, penaltySideCenterZ]}>
+              <boxGeometry args={[FIELD_LINE_WIDTH, lineHeight, penaltySpanZ]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh position={[FOOSBALL_TABLE_POSITION.x + penaltyHalfWidth, lineY, penaltySideCenterZ]}>
+              <boxGeometry args={[FIELD_LINE_WIDTH, lineHeight, penaltySpanZ]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+
+            <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY, goalBoxFrontZ]}>
+              <boxGeometry args={[goalBoxHalfWidth * 2, lineHeight, FIELD_LINE_WIDTH]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh position={[FOOSBALL_TABLE_POSITION.x - goalBoxHalfWidth, lineY, goalBoxSideCenterZ]}>
+              <boxGeometry args={[FIELD_LINE_WIDTH, lineHeight, goalBoxSpanZ]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+            <mesh position={[FOOSBALL_TABLE_POSITION.x + goalBoxHalfWidth, lineY, goalBoxSideCenterZ]}>
+              <boxGeometry args={[FIELD_LINE_WIDTH, lineHeight, goalBoxSpanZ]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+
+            <mesh position={[FOOSBALL_TABLE_POSITION.x, lineY + lineHeight * 0.5, penaltySpotZ]}>
+              <cylinderGeometry args={[FIELD_LINE_WIDTH * 0.48, FIELD_LINE_WIDTH * 0.48, lineHeight, 16]} />
+              <meshStandardMaterial color="#f4e7cb" emissive="#7d673f" emissiveIntensity={0.2} />
+            </mesh>
+          </group>
+        );
+      })}
+
+      <mesh
+        position={[
+          FOOSBALL_TABLE_POSITION.x - (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z,
+        ]}
+        castShadow
+      >
+        <boxGeometry args={[WALL_THICKNESS, WALL_HEIGHT, railSpanZ]} />
+        <meshStandardMaterial color="#3a2a1a" metalness={0.35} roughness={0.5} />
+      </mesh>
+      <mesh
+        position={[
+          FOOSBALL_TABLE_POSITION.x + (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z,
+        ]}
+        castShadow
+      >
+        <boxGeometry args={[WALL_THICKNESS, WALL_HEIGHT, railSpanZ]} />
+        <meshStandardMaterial color="#3a2a1a" metalness={0.35} roughness={0.5} />
+      </mesh>
+
+      <mesh
+        position={[
+          FOOSBALL_TABLE_POSITION.x - endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z - (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+        castShadow
+      >
+        <boxGeometry args={[endWallSegmentWidth, WALL_HEIGHT, WALL_THICKNESS]} />
+        <meshStandardMaterial color="#3a2a1a" metalness={0.35} roughness={0.5} />
+      </mesh>
+      <mesh
+        position={[
+          FOOSBALL_TABLE_POSITION.x + endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z - (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+        castShadow
+      >
+        <boxGeometry args={[endWallSegmentWidth, WALL_HEIGHT, WALL_THICKNESS]} />
+        <meshStandardMaterial color="#3a2a1a" metalness={0.35} roughness={0.5} />
+      </mesh>
+
+      <mesh
+        position={[
+          FOOSBALL_TABLE_POSITION.x - endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z + (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+        castShadow
+      >
+        <boxGeometry args={[endWallSegmentWidth, WALL_HEIGHT, WALL_THICKNESS]} />
+        <meshStandardMaterial color="#3a2a1a" metalness={0.35} roughness={0.5} />
+      </mesh>
+      <mesh
+        position={[
+          FOOSBALL_TABLE_POSITION.x + endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z + (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+        castShadow
+      >
+        <boxGeometry args={[endWallSegmentWidth, WALL_HEIGHT, WALL_THICKNESS]} />
+        <meshStandardMaterial color="#3a2a1a" metalness={0.35} roughness={0.5} />
+      </mesh>
+
+      {([-1, 1] as const).map((direction) => {
+        const goalLineInteriorZ = FOOSBALL_TABLE_POSITION.z + direction * PLAYFIELD_HALF_LENGTH_WORLD;
+        const mouthZ = goalLineInteriorZ + direction * GOAL_FRAME_THICKNESS * 0.5;
+        const backZ = mouthZ + direction * (GOAL_DEPTH - GOAL_FRAME_THICKNESS);
+        const goalCenterZ = (mouthZ + backZ) * 0.5;
+        const goalCenterY = PLAYFIELD_Y + GOAL_HEIGHT * 0.5;
+        const leftX = FOOSBALL_TABLE_POSITION.x - GOAL_OPENING_HALF_WORLD;
+        const rightX = FOOSBALL_TABLE_POSITION.x + GOAL_OPENING_HALF_WORLD;
+        const goalDepthSpan = Math.abs(backZ - mouthZ);
+        const targetCellSize = GOAL_HEIGHT / GOAL_NET_ROWS;
+        const backNetColumns = Math.max(
+          GOAL_NET_COLUMNS,
+          Math.round((GOAL_OPENING_HALF_WORLD * 2) / targetCellSize),
+        );
+        const sideNetColumns = Math.max(
+          GOAL_NET_DEPTH_COLUMNS,
+          Math.round(goalDepthSpan / targetCellSize),
+        );
+        const topY = PLAYFIELD_Y + GOAL_HEIGHT;
+
+        return (
+          <group key={`goal-net-${direction}`}>
+            <mesh position={[leftX, goalCenterY, mouthZ]} castShadow>
+              <boxGeometry args={[GOAL_FRAME_THICKNESS, GOAL_HEIGHT, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#d0d0c0" metalness={0.16} roughness={0.48} />
+            </mesh>
+            <mesh position={[rightX, goalCenterY, mouthZ]} castShadow>
+              <boxGeometry args={[GOAL_FRAME_THICKNESS, GOAL_HEIGHT, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#d0d0c0" metalness={0.16} roughness={0.48} />
+            </mesh>
+            <mesh
+              position={[FOOSBALL_TABLE_POSITION.x, PLAYFIELD_Y + GOAL_HEIGHT - GOAL_FRAME_THICKNESS * 0.5, mouthZ]}
+              castShadow
+            >
+              <boxGeometry args={[GOAL_OPENING_HALF_WORLD * 2 + GOAL_FRAME_THICKNESS, GOAL_FRAME_THICKNESS, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#d0d0c0" metalness={0.16} roughness={0.48} />
+            </mesh>
+
+            <mesh position={[leftX, goalCenterY, backZ]} castShadow>
+              <boxGeometry args={[GOAL_FRAME_THICKNESS, GOAL_HEIGHT, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#b8b8aa" metalness={0.12} roughness={0.6} />
+            </mesh>
+            <mesh position={[rightX, goalCenterY, backZ]} castShadow>
+              <boxGeometry args={[GOAL_FRAME_THICKNESS, GOAL_HEIGHT, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#b8b8aa" metalness={0.12} roughness={0.6} />
+            </mesh>
+            <mesh
+              position={[FOOSBALL_TABLE_POSITION.x, PLAYFIELD_Y + GOAL_HEIGHT - GOAL_FRAME_THICKNESS * 0.5, backZ]}
+              castShadow
+            >
+              <boxGeometry args={[GOAL_OPENING_HALF_WORLD * 2 + GOAL_FRAME_THICKNESS, GOAL_FRAME_THICKNESS, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#b8b8aa" metalness={0.12} roughness={0.6} />
+            </mesh>
+
+            <mesh position={[FOOSBALL_TABLE_POSITION.x, PLAYFIELD_Y + GOAL_FRAME_THICKNESS * 0.5, backZ]}>
+              <boxGeometry args={[GOAL_OPENING_HALF_WORLD * 2 + GOAL_FRAME_THICKNESS, GOAL_FRAME_THICKNESS, GOAL_FRAME_THICKNESS]} />
+              <meshStandardMaterial color="#b8b8aa" metalness={0.1} roughness={0.62} />
+            </mesh>
+
+            <mesh position={[FOOSBALL_TABLE_POSITION.x, goalCenterY, backZ]}>
+              <planeGeometry args={[GOAL_OPENING_HALF_WORLD * 2, GOAL_HEIGHT]} />
+              <meshStandardMaterial
+                color="#ddd8c8"
+                transparent
+                opacity={0.1}
+                side={DoubleSide}
+                roughness={0.8}
+              />
+            </mesh>
+            <mesh
+              position={[FOOSBALL_TABLE_POSITION.x, topY, goalCenterZ]}
+              rotation={[-Math.PI * 0.5, 0, 0]}
+            >
+              <planeGeometry args={[GOAL_OPENING_HALF_WORLD * 2, goalDepthSpan]} />
+              <meshStandardMaterial
+                color="#ddd8c8"
+                transparent
+                opacity={0.08}
+                side={DoubleSide}
+                roughness={0.8}
+              />
+            </mesh>
+            <mesh position={[leftX, goalCenterY, goalCenterZ]} rotation={[0, Math.PI * 0.5, 0]}>
+              <planeGeometry args={[goalDepthSpan, GOAL_HEIGHT]} />
+              <meshStandardMaterial
+                color="#ddd8c8"
+                transparent
+                opacity={0.08}
+                side={DoubleSide}
+                roughness={0.8}
+              />
+            </mesh>
+            <mesh position={[rightX, goalCenterY, goalCenterZ]} rotation={[0, Math.PI * 0.5, 0]}>
+              <planeGeometry args={[goalDepthSpan, GOAL_HEIGHT]} />
+              <meshStandardMaterial
+                color="#ddd8c8"
+                transparent
+                opacity={0.08}
+                side={DoubleSide}
+                roughness={0.8}
+              />
+            </mesh>
+
+            {Array.from({ length: backNetColumns + 1 }, (_, column) => {
+              const x = leftX + (column / backNetColumns) * (rightX - leftX);
+              return (
+                <mesh key={`goal-v-${direction}-${column}`} position={[x, goalCenterY, backZ]}>
+                  <boxGeometry args={[GOAL_NET_LINE_THICKNESS, GOAL_HEIGHT, GOAL_NET_LINE_THICKNESS]} />
+                  <meshStandardMaterial color="#d9d5c7" metalness={0.02} roughness={0.92} />
+                </mesh>
+              );
+            })}
+            {Array.from({ length: GOAL_NET_ROWS + 1 }, (_, row) => {
+              const y = PLAYFIELD_Y + (row / GOAL_NET_ROWS) * GOAL_HEIGHT;
+              return (
+                <mesh key={`goal-h-${direction}-${row}`} position={[FOOSBALL_TABLE_POSITION.x, y, backZ]}>
+                  <boxGeometry args={[GOAL_OPENING_HALF_WORLD * 2, GOAL_NET_LINE_THICKNESS, GOAL_NET_LINE_THICKNESS]} />
+                  <meshStandardMaterial color="#d9d5c7" metalness={0.02} roughness={0.92} />
+                </mesh>
+              );
+            })}
+
+            {([-1, 1] as const).map((side) => {
+              const sideX = FOOSBALL_TABLE_POSITION.x + side * GOAL_OPENING_HALF_WORLD;
+              return (
+                <group key={`goal-side-net-${direction}-${side}`}>
+                  {Array.from({ length: sideNetColumns + 1 }, (_, column) => {
+                    const z = mouthZ + direction * (column / sideNetColumns) * goalDepthSpan;
+                    return (
+                      <mesh key={`goal-side-v-${direction}-${side}-${column}`} position={[sideX, goalCenterY, z]}>
+                        <boxGeometry args={[GOAL_NET_LINE_THICKNESS, GOAL_HEIGHT, GOAL_NET_LINE_THICKNESS]} />
+                        <meshStandardMaterial color="#d9d5c7" metalness={0.02} roughness={0.92} />
+                      </mesh>
+                    );
+                  })}
+                  {Array.from({ length: GOAL_NET_ROWS + 1 }, (_, row) => {
+                    const y = PLAYFIELD_Y + (row / GOAL_NET_ROWS) * GOAL_HEIGHT;
+                    return (
+                      <mesh key={`goal-side-h-${direction}-${side}-${row}`} position={[sideX, y, goalCenterZ]}>
+                        <boxGeometry args={[GOAL_NET_LINE_THICKNESS, GOAL_NET_LINE_THICKNESS, goalDepthSpan]} />
+                        <meshStandardMaterial color="#d9d5c7" metalness={0.02} roughness={0.92} />
+                      </mesh>
+                    );
+                  })}
+                </group>
+              );
+            })}
+
+            {Array.from({ length: backNetColumns + 1 }, (_, column) => {
+              const x = leftX + (column / backNetColumns) * (rightX - leftX);
+              return (
+                <mesh key={`goal-top-v-${direction}-${column}`} position={[x, topY, goalCenterZ]}>
+                  <boxGeometry args={[GOAL_NET_LINE_THICKNESS, GOAL_NET_LINE_THICKNESS, goalDepthSpan]} />
+                  <meshStandardMaterial color="#d9d5c7" metalness={0.02} roughness={0.92} />
+                </mesh>
+              );
+            })}
+            {Array.from({ length: sideNetColumns + 1 }, (_, row) => {
+              const z = mouthZ + direction * (row / sideNetColumns) * goalDepthSpan;
+              return (
+                <mesh key={`goal-top-h-${direction}-${row}`} position={[FOOSBALL_TABLE_POSITION.x, topY, z]}>
+                  <boxGeometry args={[GOAL_OPENING_HALF_WORLD * 2, GOAL_NET_LINE_THICKNESS, GOAL_NET_LINE_THICKNESS]} />
+                  <meshStandardMaterial color="#d9d5c7" metalness={0.02} roughness={0.92} />
+                </mesh>
+              );
+            })}
+          </group>
+        );
+      })}
+
+      {snapshot.rods.map((rod) => {
+        const rodX = simToWorldX(rod.slide);
+        const rodZ = simToWorldZ(rod.z);
+        const rodY = PLAYFIELD_Y + ROD_Y_OFFSET;
+        const isLocalTeamRod = localTeam !== null && rod.team === localTeam;
+        const figureOffsets = ROD_FIGURE_OFFSETS[rod.rodId] ?? [];
+        const figurePivotY = FIGURE_Y_OFFSET - ROD_Y_OFFSET;
+        const rodLength = PLAYFIELD_HALF_WIDTH_WORLD * 2 + ROD_OVERHANG;
+
+        return (
+          <group key={rod.rodId} position={[rodX, rodY, rodZ]}>
+            <mesh
+              rotation={[0, 0, Math.PI * 0.5]}
+              castShadow
+            >
+              <cylinderGeometry args={[ROD_RADIUS, ROD_RADIUS, rodLength, 24]} />
+              <meshStandardMaterial
+                color={isLocalTeamRod ? '#f2be74' : '#5a4128'}
+                emissive={isLocalTeamRod ? '#8f4f10' : '#1a1108'}
+                emissiveIntensity={isLocalTeamRod ? 0.24 : 0.05}
+                metalness={0.35}
+                roughness={0.4}
+              />
+            </mesh>
+
+            <group rotation={[rod.spin, 0, 0]}>
+              <mesh
+                position={[rodLength * 0.5 - ROD_HANDLE_LENGTH * 0.5 - ROD_HANDLE_INSET, 0, 0]}
+                rotation={[0, 0, Math.PI * 0.5]}
+                castShadow
+              >
+                <cylinderGeometry args={[ROD_HANDLE_RADIUS, ROD_HANDLE_RADIUS, ROD_HANDLE_LENGTH, 20]} />
+                <meshStandardMaterial
+                  color={isLocalTeamRod ? '#d19950' : '#4b3522'}
+                  emissive={isLocalTeamRod ? '#7d470f' : '#1a1108'}
+                  emissiveIntensity={isLocalTeamRod ? 0.14 : 0.03}
+                  metalness={0.16}
+                  roughness={0.62}
+                />
+              </mesh>
+              <mesh
+                position={[-rodLength * 0.5 + ROD_HANDLE_LENGTH * 0.5 + ROD_HANDLE_INSET, 0, 0]}
+                rotation={[0, 0, Math.PI * 0.5]}
+                castShadow
+              >
+                <cylinderGeometry args={[ROD_HANDLE_RADIUS, ROD_HANDLE_RADIUS, ROD_HANDLE_LENGTH, 20]} />
+                <meshStandardMaterial
+                  color={isLocalTeamRod ? '#d19950' : '#4b3522'}
+                  emissive={isLocalTeamRod ? '#7d470f' : '#1a1108'}
+                  emissiveIntensity={isLocalTeamRod ? 0.14 : 0.03}
+                  metalness={0.16}
+                  roughness={0.62}
+                />
+              </mesh>
+
+              {figureOffsets.map((offset) => {
+                const figureX = simToWorldX(rod.slide + offset);
+                return (
+                  <group
+                    key={`${rod.rodId}-${offset}`}
+                    position={[figureX - rodX, figurePivotY, 0]}
+                  >
+                    <mesh castShadow>
+                      <boxGeometry args={[FIGURE_WIDTH, FIGURE_HEIGHT, FIGURE_DEPTH]} />
+                      <meshStandardMaterial
+                        color={rod.team === 'home' ? '#ffbf78' : '#77baf7'}
+                        emissive={isLocalTeamRod ? '#4d2805' : '#091723'}
+                        emissiveIntensity={isLocalTeamRod ? 0.22 : 0.08}
+                        roughness={0.5}
+                      />
+                    </mesh>
+                    <mesh position={[0, -FIGURE_HEIGHT * 0.42, FIGURE_DEPTH * 0.32]} castShadow>
+                      <boxGeometry args={[FIGURE_WIDTH * 0.72, FIGURE_HEIGHT * 0.24, FIGURE_DEPTH * 0.78]} />
+                      <meshStandardMaterial
+                        color={rod.team === 'home' ? '#f5b468' : '#67aee8'}
+                        emissive={isLocalTeamRod ? '#4d2805' : '#091723'}
+                        emissiveIntensity={isLocalTeamRod ? 0.18 : 0.06}
+                        roughness={0.58}
+                      />
+                    </mesh>
+                  </group>
+                );
+              })}
+            </group>
+          </group>
+        );
+      })}
+
+      <mesh
+        position={[simToWorldX(snapshot.ball.x), PLAYFIELD_Y + BALL_Y_OFFSET, simToWorldZ(snapshot.ball.z)]}
+        castShadow
+      >
+        <sphereGeometry args={[BALL_RADIUS_VISUAL, 20, 20]} />
+        <meshStandardMaterial color="#f6f6f6" metalness={0.3} roughness={0.25} />
+      </mesh>
+
+      {cornerLightPositions.map((corner, index) => {
+        const panelYaw = Math.atan2(
+          FOOSBALL_TABLE_POSITION.x - corner.x,
+          FOOSBALL_TABLE_POSITION.z - corner.z,
+        );
+
+        return (
+          <group key={`corner-light-${index}`}>
+            <mesh position={[corner.x, cornerLightBaseY + 0.006, corner.z]} castShadow>
+              <boxGeometry args={[0.038, 0.012, 0.038]} />
+              <meshStandardMaterial color="#2f2117" metalness={0.45} roughness={0.45} />
+            </mesh>
+            <mesh
+              position={[corner.x, cornerLightBaseY + CORNER_LIGHT_POST_HEIGHT * 0.5, corner.z]}
+              castShadow
+            >
+              <cylinderGeometry args={[0.012, 0.014, CORNER_LIGHT_POST_HEIGHT, 14]} />
+              <meshStandardMaterial color="#2c1f15" metalness={0.62} roughness={0.33} />
+            </mesh>
+
+            <group
+              position={[
+                corner.x,
+                cornerLightBaseY + CORNER_LIGHT_POST_HEIGHT + CORNER_LIGHT_PANEL_HEIGHT * 0.15,
+                corner.z,
+              ]}
+              rotation={[0, panelYaw, 0]}
+            >
+              <mesh position={[0, 0.004, -0.012]} castShadow>
+                <boxGeometry
+                  args={[
+                    CORNER_LIGHT_PANEL_WIDTH * 2 + CORNER_LIGHT_PANEL_GAP + 0.04,
+                    0.018,
+                    0.028,
+                  ]}
+                />
+                <meshStandardMaterial color="#3a2c1f" metalness={0.5} roughness={0.4} />
+              </mesh>
+
+              {([-1, 1] as const).map((side) => (
+                <group
+                  key={`light-panel-${side}`}
+                  position={[side * (CORNER_LIGHT_PANEL_WIDTH * 0.5 + CORNER_LIGHT_PANEL_GAP * 0.5), 0, 0]}
+                  rotation={[CORNER_LIGHT_PANEL_TILT, 0, 0]}
+                >
+                  <mesh castShadow>
+                    <boxGeometry args={[CORNER_LIGHT_PANEL_WIDTH, CORNER_LIGHT_PANEL_HEIGHT, CORNER_LIGHT_PANEL_DEPTH]} />
+                    <meshStandardMaterial color="#292929" metalness={0.62} roughness={0.34} />
+                  </mesh>
+
+                  {Array.from({ length: CORNER_LIGHT_BULB_ROWS * CORNER_LIGHT_BULB_COLUMNS }, (_, bulbIndex) => {
+                    const row = Math.floor(bulbIndex / CORNER_LIGHT_BULB_COLUMNS);
+                    const column = bulbIndex % CORNER_LIGHT_BULB_COLUMNS;
+                    const bulbX =
+                      ((column / (CORNER_LIGHT_BULB_COLUMNS - 1)) * 2 - 1) * CORNER_LIGHT_PANEL_WIDTH * 0.32;
+                    const bulbY =
+                      (1 - (row / (CORNER_LIGHT_BULB_ROWS - 1)) * 2) * CORNER_LIGHT_PANEL_HEIGHT * 0.3;
+                    return (
+                      <mesh
+                        key={`bulb-${side}-${row}-${column}`}
+                        position={[bulbX, bulbY, CORNER_LIGHT_PANEL_DEPTH * 0.58]}
+                        castShadow
+                      >
+                        <sphereGeometry args={[CORNER_LIGHT_BULB_RADIUS, 10, 10]} />
+                        <meshStandardMaterial
+                          color="#ffe7bc"
+                          emissive="#ffc97c"
+                          emissiveIntensity={matchLightsOn ? 0.48 : 0.03}
+                          metalness={0.15}
+                          roughness={0.3}
+                        />
+                      </mesh>
+                    );
+                  })}
+                </group>
+              ))}
+            </group>
+
+            <pointLight
+              position={[corner.x, cornerLightBaseY + CORNER_LIGHT_POST_HEIGHT + 0.02, corner.z]}
+              intensity={matchLightsOn ? 4.9 : 0}
+              distance={3.2}
+              decay={2}
+              color="#ffd59c"
+            />
+          </group>
+        );
+      })}
+        </group>
+      </group>
+    </group>
+  );
+}
+
+function PlayerController(
+  props: Pick<
+    BarWorldProps,
+    'onPlayerMove' | 'onNearFoosballChange' | 'snapshot' | 'localTeam' | 'matchCameraActive'
+  >,
+) {
+  const bodyRef = useRef<RapierRigidBody>(null);
+  const movement = useMovementState();
+  const nearFoosballRef = useRef(false);
+  const cameraGoal = useMemo(() => new Vector3(), []);
+  const lookTarget = useMemo(() => new Vector3(), []);
+  const lookGoal = useMemo(() => new Vector3(), []);
+  const playerPosition = useRef<Position2D | null>(null);
+
+  useFrame((state, delta) => {
+    const body = bodyRef.current;
+    if (body === null) {
+      return;
+    }
+
+    const translation = body.translation();
+    if (playerPosition.current === null) {
+      playerPosition.current = { x: translation.x, z: translation.z };
+      lookTarget.set(translation.x, 0.85, translation.z);
+    }
+
+    const currentX = playerPosition.current.x;
+    const currentZ = playerPosition.current.z;
+    const canMove = !props.matchCameraActive;
+    const directionX = canMove ? Number(movement.current.right) - Number(movement.current.left) : 0;
+    const directionZ = canMove ? Number(movement.current.back) - Number(movement.current.forward) : 0;
+    const length = Math.hypot(directionX, directionZ);
+    const normalize = length > 0 ? 1 / length : 0;
+
+    const nextX = clamp(
+      currentX + directionX * normalize * PLAYER_SPEED * delta,
+      -FLOOR_HALF_SIZE + 0.8,
+      FLOOR_HALF_SIZE - 0.8,
+    );
+    const nextZ = clamp(
+      currentZ + directionZ * normalize * PLAYER_SPEED * delta,
+      -FLOOR_HALF_SIZE + 0.8,
+      FLOOR_HALF_SIZE - 0.8,
+    );
+    playerPosition.current = { x: nextX, z: nextZ };
+
+    body.setNextKinematicTranslation({ x: nextX, y: PLAYER_Y, z: nextZ });
+
+    const nearFoosball = props.matchCameraActive
+      ? true
+      : Math.hypot(nextX - FOOSBALL_ZONE_CENTER.x, nextZ - FOOSBALL_ZONE_CENTER.z) <=
+        FOOSBALL_ZONE_RADIUS;
+    if (nearFoosballRef.current !== nearFoosball) {
+      nearFoosballRef.current = nearFoosball;
+      props.onNearFoosballChange(nearFoosball);
+    }
+
+    props.onPlayerMove({ x: nextX, z: nextZ });
+
+    if (props.matchCameraActive) {
+      cameraGoal.set(MATCH_CAMERA_POSITION.x, MATCH_CAMERA_POSITION.y, MATCH_CAMERA_POSITION.z);
+      lookGoal.set(MATCH_LOOK_TARGET.x, MATCH_LOOK_TARGET.y, MATCH_LOOK_TARGET.z);
+    } else {
+      cameraGoal.set(nextX, CAMERA_HEIGHT, nextZ + CAMERA_DISTANCE);
+      lookGoal.set(nextX, 0.85, nextZ);
+    }
+    const cameraLerpAlpha = 1 - Math.exp(-delta * 10);
+    const lookLerpAlpha = 1 - Math.exp(-delta * 14);
+    state.camera.position.lerp(cameraGoal, cameraLerpAlpha);
+    lookTarget.lerp(lookGoal, lookLerpAlpha);
+    state.camera.lookAt(lookTarget);
+  });
+
+  return (
+    <RigidBody
+      ref={bodyRef}
+      type="kinematicPosition"
+      colliders={false}
+      position={[0, PLAYER_Y, 8]}
+      canSleep={false}
+      enabledRotations={[false, false, false]}
+    >
+      <CapsuleCollider args={[PLAYER_HEIGHT * 0.5, PLAYER_RADIUS]} />
+      <mesh castShadow>
+        <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />
+        <meshStandardMaterial color="#d0d0d0" metalness={0.2} roughness={0.7} />
+      </mesh>
+    </RigidBody>
+  );
+}
+
+function BarGeometry() {
+  return (
+    <>
+      <mesh receiveShadow position={[0, -0.05, 0]}>
+        <boxGeometry args={[FLOOR_HALF_SIZE * 2, 0.1, FLOOR_HALF_SIZE * 2]} />
+        <meshStandardMaterial color="#3a2d1e" roughness={0.9} metalness={0.08} />
+      </mesh>
+
+      <mesh position={[0, 1.1, -10.9]} castShadow>
+        <boxGeometry args={[14, 2.2, 0.5]} />
+        <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[0, 1.1, 10.9]} castShadow>
+        <boxGeometry args={[14, 2.2, 0.5]} />
+        <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[-10.9, 1.1, 0]} castShadow>
+        <boxGeometry args={[0.5, 2.2, 14]} />
+        <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[10.9, 1.1, 0]} castShadow>
+        <boxGeometry args={[0.5, 2.2, 14]} />
+        <meshStandardMaterial color="#5e3f2a" />
+      </mesh>
+
+      <mesh position={[0, 0.4, -7.8]} castShadow>
+        <boxGeometry args={[11, 0.8, 1.3]} />
+        <meshStandardMaterial color="#2f1d12" />
+      </mesh>
+
+      <mesh position={[FOOSBALL_TABLE_POSITION.x, FOOSBALL_TABLE_POSITION.y, FOOSBALL_TABLE_POSITION.z]} castShadow>
+        <boxGeometry args={[TABLE_BODY_HALF_WIDTH * 2, TABLE_BODY_HALF_HEIGHT * 2, TABLE_BODY_HALF_LENGTH * 2]} />
+        <meshStandardMaterial color="#2b6f46" metalness={0.12} roughness={0.6} />
+      </mesh>
+
+      <mesh
+        position={[FOOSBALL_ZONE_CENTER.x, 0.03, FOOSBALL_ZONE_CENTER.z]}
+        rotation={[-Math.PI * 0.5, 0, 0]}
+      >
+        <ringGeometry args={[FOOSBALL_ZONE_RADIUS - 0.3, FOOSBALL_ZONE_RADIUS, 64]} />
+        <meshBasicMaterial color="#f2b25e" transparent opacity={0.28} />
+      </mesh>
+    </>
+  );
+}
+
+function StaticColliders() {
+  const endWallSegmentWidth = TABLE_BODY_HALF_WIDTH - GOAL_OPENING_HALF_WORLD;
+  const endWallSegmentCenterX = (TABLE_BODY_HALF_WIDTH + GOAL_OPENING_HALF_WORLD) * 0.5;
+  const wallSpanZHalf = TABLE_BODY_HALF_LENGTH;
+  const goalColliderDepth = GOAL_DEPTH - GOAL_FRAME_THICKNESS;
+  const goalColliderCenterY = PLAYFIELD_Y + GOAL_HEIGHT * 0.5;
+
+  return (
+    <RigidBody type="fixed" colliders={false}>
+      <CuboidCollider args={[FLOOR_HALF_SIZE, 0.2, FLOOR_HALF_SIZE]} position={[0, -0.2, 0]} />
+      <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, -11.1]} />
+      <CuboidCollider args={[FLOOR_HALF_SIZE, 1.4, 0.25]} position={[0, 1.4, 11.1]} />
+      <CuboidCollider args={[0.25, 1.4, FLOOR_HALF_SIZE]} position={[-11.1, 1.4, 0]} />
+      <CuboidCollider args={[0.25, 1.4, FLOOR_HALF_SIZE]} position={[11.1, 1.4, 0]} />
+      <CuboidCollider
+        args={[TABLE_BODY_HALF_WIDTH, TABLE_BODY_HALF_HEIGHT, TABLE_BODY_HALF_LENGTH]}
+        position={[FOOSBALL_TABLE_POSITION.x, FOOSBALL_TABLE_POSITION.y, FOOSBALL_TABLE_POSITION.z]}
+      />
+      <CuboidCollider args={[5.5, 0.4, 0.65]} position={[0, 0.4, -7.8]} />
+      <CuboidCollider
+        args={[WALL_THICKNESS * 0.5, WALL_HEIGHT * 0.5, wallSpanZHalf]}
+        position={[
+          FOOSBALL_TABLE_POSITION.x - (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z,
+        ]}
+      />
+      <CuboidCollider
+        args={[WALL_THICKNESS * 0.5, WALL_HEIGHT * 0.5, wallSpanZHalf]}
+        position={[
+          FOOSBALL_TABLE_POSITION.x + (TABLE_BODY_HALF_WIDTH - WALL_THICKNESS * 0.5),
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z,
+        ]}
+      />
+      <CuboidCollider
+        args={[endWallSegmentWidth * 0.5, WALL_HEIGHT * 0.5, WALL_THICKNESS * 0.5]}
+        position={[
+          FOOSBALL_TABLE_POSITION.x - endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z - (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+      />
+      <CuboidCollider
+        args={[endWallSegmentWidth * 0.5, WALL_HEIGHT * 0.5, WALL_THICKNESS * 0.5]}
+        position={[
+          FOOSBALL_TABLE_POSITION.x + endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z - (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+      />
+      <CuboidCollider
+        args={[endWallSegmentWidth * 0.5, WALL_HEIGHT * 0.5, WALL_THICKNESS * 0.5]}
+        position={[
+          FOOSBALL_TABLE_POSITION.x - endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z + (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+      />
+      <CuboidCollider
+        args={[endWallSegmentWidth * 0.5, WALL_HEIGHT * 0.5, WALL_THICKNESS * 0.5]}
+        position={[
+          FOOSBALL_TABLE_POSITION.x + endWallSegmentCenterX,
+          PLAYFIELD_Y + WALL_HEIGHT * 0.5,
+          FOOSBALL_TABLE_POSITION.z + (TABLE_BODY_HALF_LENGTH - WALL_THICKNESS * 0.5),
+        ]}
+      />
+      {([-1, 1] as const).map((direction) => {
+        const goalLineInteriorZ = FOOSBALL_TABLE_POSITION.z + direction * PLAYFIELD_HALF_LENGTH_WORLD;
+        const mouthZ = goalLineInteriorZ + direction * GOAL_FRAME_THICKNESS * 0.5;
+        const backZ = mouthZ + direction * goalColliderDepth;
+        const goalCenterZ = (mouthZ + backZ) * 0.5;
+        const leftX = FOOSBALL_TABLE_POSITION.x - GOAL_OPENING_HALF_WORLD;
+        const rightX = FOOSBALL_TABLE_POSITION.x + GOAL_OPENING_HALF_WORLD;
+
+        return (
+          <group key={`goal-pocket-collider-${direction}`}>
+            <CuboidCollider
+              args={[GOAL_OPENING_HALF_WORLD, GOAL_HEIGHT * 0.5, GOAL_FRAME_THICKNESS * 0.5]}
+              position={[FOOSBALL_TABLE_POSITION.x, goalColliderCenterY, backZ]}
+            />
+            <CuboidCollider
+              args={[GOAL_FRAME_THICKNESS * 0.5, GOAL_HEIGHT * 0.5, goalColliderDepth * 0.5]}
+              position={[leftX, goalColliderCenterY, goalCenterZ]}
+            />
+            <CuboidCollider
+              args={[GOAL_FRAME_THICKNESS * 0.5, GOAL_HEIGHT * 0.5, goalColliderDepth * 0.5]}
+              position={[rightX, goalColliderCenterY, goalCenterZ]}
+            />
+          </group>
+        );
+      })}
+    </RigidBody>
+  );
+}
+
+export function BarWorld(props: BarWorldProps) {
+  return (
+    <Canvas camera={{ position: [0, CAMERA_HEIGHT, CAMERA_DISTANCE], fov: 52 }} shadows>
+      <color attach="background" args={['#140f0b']} />
+      <fog attach="fog" args={['#140f0b', 12, 28]} />
+
+      <hemisphereLight intensity={0.34} groundColor="#1d1410" color="#f7e6c5" />
+      <spotLight
+        castShadow
+        position={[0, 12, 3]}
+        intensity={180}
+        angle={0.45}
+        penumbra={0.55}
+        color="#f4d9ad"
+      />
+      <pointLight position={[0, 3, -3]} intensity={10} color="#ffc777" />
+
+      <Physics gravity={[0, -9.81, 0]} timeStep={1 / 60}>
+        <StaticColliders />
+        <BarGeometry />
+        <FoosballMatchVisual
+          snapshot={props.snapshot}
+          localTeam={props.localTeam}
+          matchCameraActive={props.matchCameraActive}
+        />
+        <FoosballScoreboardHud
+          snapshot={props.snapshot}
+          matchCameraActive={props.matchCameraActive}
+          homePlayerName={props.homePlayerName}
+          awayPlayerName={props.awayPlayerName}
+        />
+        <PlayerController
+          onPlayerMove={props.onPlayerMove}
+          onNearFoosballChange={props.onNearFoosballChange}
+          snapshot={props.snapshot}
+          localTeam={props.localTeam}
+          matchCameraActive={props.matchCameraActive}
+        />
+      </Physics>
+    </Canvas>
+  );
+}

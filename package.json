@@ -1,0 +1,27 @@
+{
+  "name": "hack",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Web-based multiplayer bar games monorepo (Foosball first).",
+  "packageManager": "pnpm@10.5.2",
+  "scripts": {
+    "dev": "pnpm -r --parallel --if-present run dev",
+    "build": "pnpm -r --if-present run build",
+    "test": "pnpm -r --if-present run test",
+    "lint": "pnpm -r --if-present run lint",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "soak:foosball": "pnpm --filter @hack/server run soak",
+    "soak:foosball:quick": "SOAK_DURATION_SECONDS=120 SOAK_PAIR_COUNT=1 pnpm --filter @hack/server run soak"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "@types/node": "^22.13.10",
+    "eslint": "^9.21.0",
+    "globals": "^16.0.0",
+    "prettier": "^3.5.3",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.25.0",
+    "vitest": "^3.0.8"
+  }
+}
