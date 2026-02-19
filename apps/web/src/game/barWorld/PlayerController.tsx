@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { CapsuleCollider, RigidBody, type RapierRigidBody } from '@react-three/rapier';
 import { useMemo, useRef } from 'react';
-import { Vector3 } from 'three';
+import { Vector3, type Group } from 'three';
 
 import {
   BAR_ZONE_CENTER,
@@ -41,6 +41,9 @@ export function PlayerController(props: {
   const lookTarget = useMemo(() => new Vector3(), []);
   const lookGoal = useMemo(() => new Vector3(), []);
   const playerPosition = useRef<Position2D | null>(null);
+  const playerVisualRef = useRef<Group>(null);
+  const leanXRef = useRef(0);
+  const leanZRef = useRef(0);
 
   useFrame((state, delta) => {
     const body = bodyRef.current;
@@ -104,6 +107,27 @@ export function PlayerController(props: {
     state.camera.position.lerp(cameraGoal, 1 - Math.exp(-delta * 10));
     lookTarget.lerp(lookGoal, 1 - Math.exp(-delta * 14));
     state.camera.lookAt(lookTarget);
+
+    const playerVisual = playerVisualRef.current;
+    if (playerVisual !== null) {
+      const movingAmount = canMove ? normalize : 0;
+      const leanMax = 0.14;
+      const targetLeanX = directionZ * normalize * leanMax;
+      const targetLeanZ = -directionX * normalize * leanMax;
+      const leanAlpha = 1 - Math.exp(-delta * 10);
+
+      leanXRef.current += (targetLeanX - leanXRef.current) * leanAlpha;
+      leanZRef.current += (targetLeanZ - leanZRef.current) * leanAlpha;
+
+      const elapsed = state.clock.getElapsedTime();
+      const bounceFrequency = 4.2 + movingAmount * 1.2;
+      const bounceAmplitude = 0.01 + movingAmount * 0.006;
+      const bounceOffset = Math.sin(elapsed * bounceFrequency) * bounceAmplitude;
+
+      playerVisual.position.y = bounceOffset;
+      playerVisual.rotation.x = leanXRef.current;
+      playerVisual.rotation.z = leanZRef.current;
+    }
   });
 
   return (
@@ -117,10 +141,12 @@ export function PlayerController(props: {
     >
       <CapsuleCollider args={[PLAYER_HEIGHT * 0.5, PLAYER_RADIUS]} />
       {!props.matchCameraActive ? (
-        <mesh castShadow>
-          <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />
-          <meshStandardMaterial color="#d0d0d0" metalness={0.2} roughness={0.7} />
-        </mesh>
+        <group ref={playerVisualRef}>
+          <mesh castShadow>
+            <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />
+            <meshStandardMaterial color="#d0d0d0" metalness={0.2} roughness={0.7} />
+          </mesh>
+        </group>
       ) : null}
     </RigidBody>
   );

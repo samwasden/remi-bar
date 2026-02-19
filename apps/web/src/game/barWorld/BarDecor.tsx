@@ -8,7 +8,7 @@ import {
   BAR_COUNTER_POSITION,
   BAR_COUNTER_WIDTH,
 } from './constants';
-import { BarCustomerNpc, BartenderNpc } from './BarNpcs';
+import { BarCustomerNpc, BartenderNpc, RoamingBarNpc } from './BarNpcs';
 import { RoundBottleMeshes, SquareBottleMeshes } from './BottleMeshes';
 import { CounterDecor, DraftStation } from './CounterDecor';
 import { useBottleProps } from './barDecorData';
@@ -61,7 +61,6 @@ export function BarDecor() {
         baseX={-2.2}
         baseZ={-7.55}
         bodyColor="#cdb296"
-        outfitColor="#3b4e65"
         drinkColor="#a95f2f"
         phaseOffset={0.4}
         scale={1.04}
@@ -70,7 +69,6 @@ export function BarDecor() {
         baseX={0.5}
         baseZ={-7.35}
         bodyColor="#d3b99f"
-        outfitColor="#5f3f4b"
         drinkColor="#d19b47"
         phaseOffset={1.3}
         scale={0.96}
@@ -79,10 +77,45 @@ export function BarDecor() {
         baseX={2.35}
         baseZ={-7.62}
         bodyColor="#c4ad95"
-        outfitColor="#385d44"
         drinkColor="#cc7037"
         phaseOffset={2.2}
         scale={1.08}
+      />
+      <RoamingBarNpc
+        baseX={-4.2}
+        baseZ={-6.1}
+        roamRadiusX={0.95}
+        roamRadiusZ={0.62}
+        bodyColor="#c9b59a"
+        drinkColor="#ab6735"
+        phaseOffset={0.2}
+        pace={0.44}
+        accessory="drink"
+        scale={0.98}
+      />
+      <RoamingBarNpc
+        baseX={3.8}
+        baseZ={-5.8}
+        roamRadiusX={0.86}
+        roamRadiusZ={0.58}
+        bodyColor="#d1bea4"
+        drinkColor="#c98b49"
+        phaseOffset={2.4}
+        pace={0.52}
+        accessory="cigarette"
+        scale={1.03}
+      />
+      <RoamingBarNpc
+        baseX={-0.4}
+        baseZ={-5.15}
+        roamRadiusX={0.72}
+        roamRadiusZ={0.5}
+        bodyColor="#bea88e"
+        drinkColor="#bf7440"
+        phaseOffset={4.1}
+        pace={0.5}
+        accessory="drink"
+        scale={0.95}
       />
 
       <pointLight position={[-3.5, 2.1, -9.5]} intensity={4.2} distance={6.3} color="#ffc886" />

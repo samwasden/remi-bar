@@ -2,5 +2,6 @@
 
 @import './styles/base.css';
 @import './styles/overlays.css';
+@import './styles/room-directory.css';
 @import './styles/panel.css';
 @import './styles/foosball-view.css';

@@ -190,6 +190,34 @@ describe('FoosballGame', () => {
     expect(postResetEvents.map((event) => event.event)).toContain('reset');
   });
 
+  it('allows an active player to force reset the ball during an active phase', () => {
+    const game = createFoosballGame();
+    game.syncLobbyState(HOME_PLAYER_ID, AWAY_PLAYER_ID, syncReadyLobby().readyByPlayerId, 0);
+    game.tick({ tick: 1, deltaMs: 16, nowMs: 2500 });
+    expect(game.state.phase).toBe('live');
+
+    game.state.ball.x = 0.29;
+    game.state.ball.z = 0.41;
+    game.state.ball.vx = 1.7;
+    game.state.ball.vz = -1.2;
+
+    const accepted = game.requestBallReset(HOME_PLAYER_ID);
+    expect(accepted).toBe(true);
+    expect(game.state.ball.x).toBe(0);
+    expect(game.state.ball.z).toBe(0);
+    expect(game.state.ball.vx).toBe(0);
+    expect(Math.abs(game.state.ball.vz)).toBeGreaterThan(0);
+    expect(game.consumeMatchEvents().map((event) => event.event)).toContain('reset');
+  });
+
+  it('rejects force reset requests from non-participants', () => {
+    const game = createFoosballGame();
+    game.syncLobbyState(HOME_PLAYER_ID, AWAY_PLAYER_ID, syncReadyLobby().readyByPlayerId, 0);
+    game.tick({ tick: 1, deltaMs: 16, nowMs: 2500 });
+
+    expect(game.requestBallReset('spectator')).toBe(false);
+  });
+
   it('remains deterministic for identical long-running tick + input sequences', () => {
     const gameA = createFoosballGame();
     const gameB = createFoosballGame();

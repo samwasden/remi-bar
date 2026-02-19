@@ -9,6 +9,7 @@ import type {
   MatchEventPayload,
   PayloadFor,
   PlayerVitalsPayload,
+  RoomDirectoryPayload,
   RoomStatePayload,
   SnapshotPayload,
   SocketState,
@@ -17,33 +18,7 @@ import type {
 } from './gameSocketTypes';
 import { readNetworkSimulationConfig, simulateInboundDelay } from './networkSimulation';
 import { processServerMessage } from './processServerMessage';
-
-const RECONNECT_STORAGE_KEY = 'hack.foosball.reconnect_token';
-
-function toTimestamp(): number {
-  return Math.floor(Date.now());
-}
-
-function randomNonce(): string {
-  return Math.random().toString(36).slice(2, 10);
-}
-
-function readStoredReconnectToken(): string | undefined {
-  try {
-    const token = window.localStorage.getItem(RECONNECT_STORAGE_KEY);
-    return token === null || token.length === 0 ? undefined : token;
-  } catch {
-    return undefined;
-  }
-}
-
-function storeReconnectToken(token: string): void {
-  try {
-    window.localStorage.setItem(RECONNECT_STORAGE_KEY, token);
-  } catch {
-    // Ignore storage failures in restrictive browser contexts.
-  }
-}
+import { randomNonce, readStoredReconnectToken, storeReconnectToken, toTimestamp } from './socketUtils';
 
 export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResult {
   const { url, initialNickname } = options;
@@ -57,6 +32,7 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const [playerId, setPlayerId] = useState<string | null>(null);
   const [didReconnect, setDidReconnect] = useState(false);
   const [roomState, setRoomState] = useState<RoomStatePayload | null>(null);
+  const [roomDirectory, setRoomDirectory] = useState<RoomDirectoryPayload | null>(null);
   const [latestSnapshot, setLatestSnapshot] = useState<SnapshotPayload | null>(null);
   const [lastMatchEvent, setLastMatchEvent] = useState<MatchEventPayload | null>(null);
   const [playerVitals, setPlayerVitals] = useState<PlayerVitalsPayload | null>(null);
@@ -94,6 +70,10 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     sendClientMessage('create_room', { gameId: FOOSBALL_GAME_ID });
   }, [sendClientMessage]);
 
+  const requestRoomDirectory = useCallback(() => {
+    sendClientMessage('list_rooms', { gameId: FOOSBALL_GAME_ID });
+  }, [sendClientMessage]);
+
   const joinRoom = useCallback(
     (roomId: string, nickname: string) => {
       sendClientMessage('join_room', { roomId, nickname });
@@ -115,6 +95,13 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const setReady = useCallback(
     (roomId: string, ready: boolean) => {
       sendClientMessage('set_ready', { roomId, ready });
+    },
+    [sendClientMessage],
+  );
+
+  const resetBall = useCallback(
+    (roomId: string) => {
+      sendClientMessage('reset_ball', { roomId });
     },
     [sendClientMessage],
   );
@@ -163,6 +150,7 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
       setPlayerId(null);
       setDidReconnect(false);
       setRoomState(null);
+      setRoomDirectory(null);
       setLatestSnapshot(null);
       setLastMatchEvent(null);
       setPlayerVitals(null);
@@ -188,6 +176,7 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
           storeReconnectToken,
           setLatencyMs,
           setRoomState,
+          setRoomDirectory,
           setLastError,
           setLastMatchEvent,
           setLatestSnapshot,
@@ -230,6 +219,7 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     didReconnect,
     networkSimulation: networkSimulationRef.current,
     roomState,
+    roomDirectory,
     latestSnapshot,
     lastMatchEvent,
     playerVitals,
@@ -238,9 +228,11 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     lastError,
     sendHello,
     createRoom,
+    requestRoomDirectory,
     joinRoom,
     leaveRoom,
     setReady,
+    resetBall,
     sendPlayerInput,
     sendBarPurchase,
   };

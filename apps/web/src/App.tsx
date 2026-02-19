@@ -5,11 +5,7 @@ import { FoosballRoomOverlay } from './app/FoosballRoomOverlay';
 import { HudOverlay } from './app/HudOverlay';
 import { VitalsOverlay } from './app/VitalsOverlay';
 import type { Position2D, Team } from './app/appTypes';
-import {
-  type BarItemId,
-  pingQuality,
-  websocketUrl,
-} from './app/appUtils';
+import { type BarItemId, pingQuality, websocketUrl } from './app/appUtils';
 import { useFoosballControls } from './app/useFoosballControls';
 import { BarWorld } from './game/BarWorld';
 import { useFoosballInterpolation } from './game/useFoosballInterpolation';
@@ -62,6 +58,11 @@ export function App() {
     (socket.latestSnapshot.phase === 'countdown' ||
       socket.latestSnapshot.phase === 'live' ||
       socket.latestSnapshot.phase === 'goal_pause');
+  const compactFoosballOverlay =
+    roomState !== null &&
+    allPlayersReady &&
+    hudSnapshot !== null &&
+    (hudSnapshot.phase === 'countdown' || hudSnapshot.phase === 'live' || hudSnapshot.phase === 'goal_pause');
 
   const { lastSentSeq } = useFoosballControls({
     roomId: roomState?.roomId ?? null,
@@ -82,6 +83,21 @@ export function App() {
     hudSnapshot?.phaseEndsAtMs === null || hudSnapshot?.phaseEndsAtMs === undefined
       ? null
       : Math.max(0, hudSnapshot.phaseEndsAtMs - nowMs);
+
+  useEffect(() => {
+    if (!canShowFoosballOverlay || compactFoosballOverlay || socket.socketState !== 'open') {
+      return;
+    }
+
+    socket.requestRoomDirectory();
+    const refresh = window.setInterval(() => {
+      socket.requestRoomDirectory();
+    }, 3000);
+
+    return () => {
+      window.clearInterval(refresh);
+    };
+  }, [canShowFoosballOverlay, compactFoosballOverlay, socket.requestRoomDirectory, socket.socketState]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -129,6 +145,18 @@ export function App() {
     setLocalMessage(null);
   }
 
+  function handleJoinDirectoryRoom(roomId: string): void {
+    const trimmedNickname = nickname.trim();
+    if (trimmedNickname.length === 0) {
+      setLocalMessage('Nickname cannot be empty.');
+      return;
+    }
+
+    setRoomIdInput(roomId);
+    socket.joinRoom(roomId, trimmedNickname);
+    setLocalMessage(null);
+  }
+
   function handleLeaveRoom(): void {
     if (roomState === null) {
       return;
@@ -142,6 +170,13 @@ export function App() {
       return;
     }
     socket.setReady(roomState.roomId, !activePlayer.ready);
+  }
+
+  function handleResetBall(): void {
+    if (roomState === null) {
+      return;
+    }
+    socket.resetBall(roomState.roomId);
   }
 
   function handleBarPurchase(itemId: BarItemId): void {
@@ -189,6 +224,7 @@ export function App() {
           nickname={nickname}
           roomIdInput={roomIdInput}
           roomState={roomState}
+          roomDirectory={socket.roomDirectory}
           activePlayerReady={activePlayer?.ready ?? false}
           allPlayersReady={allPlayersReady}
           hasDisconnectedPlayer={hasDisconnectedPlayer}
@@ -196,12 +232,15 @@ export function App() {
           lastMatchEvent={lastMatchEvent}
           lastError={socket.lastError}
           localMessage={localMessage}
+          compactInMatch={compactFoosballOverlay}
           onNicknameChange={setNickname}
           onNicknameBlur={handleNicknameBlur}
           onRoomIdChange={setRoomIdInput}
           onCreateRoom={handleCreateRoom}
           onJoinRoom={handleJoinRoom}
+          onJoinDirectoryRoom={handleJoinDirectoryRoom}
           onToggleReady={handleToggleReady}
+          onResetBall={handleResetBall}
           onLeaveRoom={handleLeaveRoom}
         />
       </section>

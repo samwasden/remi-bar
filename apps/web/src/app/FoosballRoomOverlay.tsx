@@ -1,10 +1,15 @@
-import type { MatchEventPayload, RoomStatePayload } from '../network/gameSocketTypes';
+import type {
+  MatchEventPayload,
+  RoomDirectoryPayload,
+  RoomStatePayload,
+} from '../network/gameSocketTypes';
 
 interface FoosballRoomOverlayProps {
   visible: boolean;
   nickname: string;
   roomIdInput: string;
   roomState: RoomStatePayload | null;
+  roomDirectory: RoomDirectoryPayload | null;
   activePlayerReady: boolean;
   allPlayersReady: boolean;
   hasDisconnectedPlayer: boolean;
@@ -12,12 +17,15 @@ interface FoosballRoomOverlayProps {
   lastMatchEvent: MatchEventPayload | null;
   lastError: string | null;
   localMessage: string | null;
+  compactInMatch: boolean;
   onNicknameChange: (value: string) => void;
   onNicknameBlur: () => void;
   onRoomIdChange: (value: string) => void;
   onCreateRoom: () => void;
   onJoinRoom: () => void;
+  onJoinDirectoryRoom: (roomId: string) => void;
   onToggleReady: () => void;
+  onResetBall: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -28,9 +36,25 @@ export function FoosballRoomOverlay(props: FoosballRoomOverlayProps) {
 
   const homePlayer = props.roomState?.players[0] ?? null;
   const awayPlayer = props.roomState?.players[1] ?? null;
+  const overlayClassName = props.compactInMatch ? 'foosball-room-overlay compact' : 'foosball-room-overlay';
+
+  if (props.compactInMatch) {
+    return (
+      <section className={overlayClassName}>
+        <div className="compact-actions">
+          <button className="btn secondary" type="button" onClick={props.onResetBall}>
+            Reset Ball
+          </button>
+          <button className="btn ghost" type="button" onClick={props.onLeaveRoom}>
+            Leave
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   return (
-    <section className="foosball-room-overlay">
+    <section className={overlayClassName}>
       <p className="bar-shop-title">Foosball Lobby</p>
 
       <label className="field overlay-field">
@@ -61,6 +85,36 @@ export function FoosballRoomOverlay(props: FoosballRoomOverlayProps) {
           placeholder="123456"
         />
       </label>
+
+      <section className="room-card overlay-room-card">
+        <p className="room-id">Open Rooms</p>
+        {props.roomDirectory === null ? (
+          <p className="status-note">Loading room list...</p>
+        ) : props.roomDirectory.rooms.length === 0 ? (
+          <p className="status-note">No open rooms right now.</p>
+        ) : (
+          <ul className="room-directory-list">
+            {props.roomDirectory.rooms.map((room) => (
+              <li key={room.roomId}>
+                <div>
+                  <strong>{room.roomId}</strong>
+                  <span>
+                    {room.players}/2 players, {room.spectators} spectators
+                  </span>
+                </div>
+                <button
+                  className="btn secondary"
+                  type="button"
+                  onClick={() => props.onJoinDirectoryRoom(room.roomId)}
+                  disabled={!room.hasOpenSeat}
+                >
+                  Join
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {props.roomState !== null ? (
         <section className="room-card overlay-room-card">

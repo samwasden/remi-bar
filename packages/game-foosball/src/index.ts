@@ -314,6 +314,27 @@ export class FoosballGame
     return events;
   }
 
+  requestBallReset(requestingPlayerId: string): boolean {
+    if (this.teamForPlayer(requestingPlayerId) === null) {
+      return false;
+    }
+    if (
+      this.state.phase !== 'countdown' &&
+      this.state.phase !== 'live' &&
+      this.state.phase !== 'goal_pause'
+    ) {
+      return false;
+    }
+
+    this.resetBall(null);
+    this.pushMatchEvent('reset');
+    if (this.state.phase === 'goal_pause') {
+      this.state.phase = 'live';
+      this.state.phaseEndsAtMs = null;
+    }
+    return true;
+  }
+
   serializeSnapshot(): FoosballSnapshot {
     return {
       phase: this.state.phase,

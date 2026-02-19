@@ -1,6 +1,13 @@
 import { parseServerMessage } from '@hack/protocol';
 
-import type { BarPurchaseResultPayload, MatchEventPayload, PlayerVitalsPayload, RoomStatePayload, SnapshotPayload } from './gameSocketTypes';
+import type {
+  BarPurchaseResultPayload,
+  MatchEventPayload,
+  PlayerVitalsPayload,
+  RoomDirectoryPayload,
+  RoomStatePayload,
+  SnapshotPayload,
+} from './gameSocketTypes';
 
 interface ServerMessageHandlers {
   pendingPing: Map<string, number>;
@@ -9,6 +16,7 @@ interface ServerMessageHandlers {
   storeReconnectToken: (token: string) => void;
   setLatencyMs: (value: number | null) => void;
   setRoomState: (value: RoomStatePayload | null) => void;
+  setRoomDirectory: (value: RoomDirectoryPayload | null) => void;
   setLastError: (value: string | null) => void;
   setLastMatchEvent: (value: MatchEventPayload | null) => void;
   setLatestSnapshot: (value: SnapshotPayload | null) => void;
@@ -36,6 +44,10 @@ export function processServerMessage(rawText: string, handlers: ServerMessageHan
       }
       case 'room_state':
         handlers.setRoomState(parsed.payload);
+        handlers.setLastError(null);
+        return;
+      case 'room_directory':
+        handlers.setRoomDirectory(parsed.payload);
         handlers.setLastError(null);
         return;
       case 'error':

@@ -46,7 +46,7 @@ interface RoomRuntime {
 
 export type ServerGameRuntime = Pick<
   FoosballGame,
-  'applyInput' | 'tick' | 'syncLobbyState' | 'consumeMatchEvents' | 'serializeSnapshot'
+  'applyInput' | 'tick' | 'syncLobbyState' | 'consumeMatchEvents' | 'serializeSnapshot' | 'requestBallReset'
 >;
 
 export interface StartServerOptions {
@@ -130,6 +130,30 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
       v: PROTOCOL_VERSION,
       ts: Date.now(),
       payload,
+    });
+  }
+
+  function sendRoomDirectory(session: Session, gameId: typeof FOOSBALL_GAME_ID): void {
+    const rooms = roomManager
+      .getRooms()
+      .filter((room) => room.gameId === gameId)
+      .filter((room) => room.players.size < 2)
+      .map((room) => ({
+        roomId: room.roomId,
+        players: room.players.size,
+        spectators: room.spectators.size,
+        hasOpenSeat: room.players.size < 2,
+      }))
+      .sort((a, b) => a.roomId.localeCompare(b.roomId));
+
+    send(session.socket, {
+      type: 'room_directory',
+      v: PROTOCOL_VERSION,
+      ts: Date.now(),
+      payload: {
+        gameId,
+        rooms,
+      },
     });
   }
 
@@ -437,6 +461,11 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         getRoomRuntime(room);
         broadcastRoomStateById(previousRoomId);
         broadcastRoomState(room);
+        sendRoomDirectory(session, message.payload.gameId);
+        return;
+      }
+      case 'list_rooms': {
+        sendRoomDirectory(session, message.payload.gameId);
         return;
       }
       case 'join_room': {
@@ -451,6 +480,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         getRoomRuntime(result.value.room);
         broadcastRoomStateById(previousRoomId);
         broadcastRoomState(result.value.room);
+        sendRoomDirectory(session, result.value.room.gameId);
         return;
       }
       case 'leave_room': {
@@ -461,6 +491,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         }
 
         broadcastRoomStateById(result.value.roomId);
+        sendRoomDirectory(session, FOOSBALL_GAME_ID);
         return;
       }
       case 'set_ready': {
@@ -495,6 +526,29 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
             spin: clamp(message.payload.spin, -1, 1),
           },
         });
+        return;
+      }
+      case 'reset_ball': {
+        if (session.roomId !== message.payload.roomId) {
+          sendError(session, 'not_in_room', `Player is not in room "${message.payload.roomId}".`);
+          return;
+        }
+
+        const room = roomManager.getRoom(message.payload.roomId);
+        if (room === undefined) {
+          sendError(session, 'room_not_found', `Room "${message.payload.roomId}" does not exist.`);
+          return;
+        }
+
+        const runtime = getRoomRuntime(room);
+        const accepted = runtime.game.requestBallReset(session.playerId);
+        if (!accepted) {
+          sendError(
+            session,
+            'reset_ball_unavailable',
+            'Ball reset is only available to active players during a running match.',
+          );
+        }
         return;
       }
       case 'bar_purchase': {

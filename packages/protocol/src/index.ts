@@ -52,6 +52,13 @@ export const createRoomMessageSchema = message(
   }),
 );
 
+export const listRoomsMessageSchema = message(
+  'list_rooms',
+  z.object({
+    gameId: z.literal(FOOSBALL_GAME_ID).default(FOOSBALL_GAME_ID),
+  }),
+);
+
 export const joinRoomMessageSchema = message(
   'join_room',
   z.object({
@@ -86,6 +93,13 @@ export const playerInputMessageSchema = message(
   }),
 );
 
+export const resetBallMessageSchema = message(
+  'reset_ball',
+  z.object({
+    roomId: roomIdSchema,
+  }),
+);
+
 export const barPurchaseMessageSchema = message(
   'bar_purchase',
   z.object({
@@ -97,10 +111,12 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
   helloMessageSchema,
   pingMessageSchema,
   createRoomMessageSchema,
+  listRoomsMessageSchema,
   joinRoomMessageSchema,
   leaveRoomMessageSchema,
   setReadyMessageSchema,
   playerInputMessageSchema,
+  resetBallMessageSchema,
   barPurchaseMessageSchema,
 ]);
 
@@ -135,6 +151,21 @@ export const roomStateMessageSchema = message(
       }),
     ),
     spectators: z.number().int().nonnegative(),
+  }),
+);
+
+export const roomDirectoryMessageSchema = message(
+  'room_directory',
+  z.object({
+    gameId: z.literal(FOOSBALL_GAME_ID),
+    rooms: z.array(
+      z.object({
+        roomId: roomIdSchema,
+        players: z.number().int().min(0).max(2),
+        spectators: z.number().int().nonnegative(),
+        hasOpenSeat: z.boolean(),
+      }),
+    ),
   }),
 );
 
@@ -215,6 +246,7 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   helloAckMessageSchema,
   pongMessageSchema,
   roomStateMessageSchema,
+  roomDirectoryMessageSchema,
   matchEventMessageSchema,
   snapshotMessageSchema,
   playerVitalsMessageSchema,

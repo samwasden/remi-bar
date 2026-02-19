@@ -61,6 +61,22 @@ describe('parseClientMessage', () => {
     expect(parsed.payload.gameId).toBe(FOOSBALL_GAME_ID);
   });
 
+  it('applies default foosball game for list_rooms when omitted', () => {
+    const parsed = parseClientMessage({
+      type: 'list_rooms',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {},
+    });
+
+    expect(parsed.type).toBe('list_rooms');
+    if (parsed.type !== 'list_rooms') {
+      return;
+    }
+
+    expect(parsed.payload.gameId).toBe(FOOSBALL_GAME_ID);
+  });
+
   it('rejects an invalid protocol version', () => {
     expect(() =>
       parseClientMessage({
@@ -87,6 +103,24 @@ describe('parseClientMessage', () => {
         },
       }),
     ).toThrowError();
+  });
+
+  it('parses a valid reset_ball message', () => {
+    const parsed = parseClientMessage({
+      type: 'reset_ball',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        roomId: '123456',
+      },
+    });
+
+    expect(parsed.type).toBe('reset_ball');
+    if (parsed.type !== 'reset_ball') {
+      return;
+    }
+
+    expect(parsed.payload.roomId).toBe('123456');
   });
 
   it('parses a valid bar_purchase message', () => {
@@ -148,6 +182,33 @@ describe('parseServerMessage', () => {
     }
 
     expect(parsed.payload.players).toHaveLength(1);
+  });
+
+  it('parses a valid room_directory message', () => {
+    const parsed = parseServerMessage({
+      type: 'room_directory',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        gameId: FOOSBALL_GAME_ID,
+        rooms: [
+          {
+            roomId: '123456',
+            players: 1,
+            spectators: 0,
+            hasOpenSeat: true,
+          },
+        ],
+      },
+    });
+
+    expect(parsed.type).toBe('room_directory');
+    if (parsed.type !== 'room_directory') {
+      return;
+    }
+
+    expect(parsed.payload.rooms).toHaveLength(1);
+    expect(parsed.payload.rooms[0]?.roomId).toBe('123456');
   });
 
   it('parses hello_ack with reconnect metadata', () => {

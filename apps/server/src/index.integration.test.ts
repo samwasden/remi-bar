@@ -149,6 +149,25 @@ class ScriptedMatchGame implements ServerGameRuntime {
     return events;
   }
 
+  requestBallReset(playerId: string): boolean {
+    if (playerId.length === 0) {
+      return false;
+    }
+    if (this.phase !== 'countdown' && this.phase !== 'live' && this.phase !== 'goal_pause') {
+      return false;
+    }
+
+    this.phase = 'live';
+    this.phaseEndsAtMs = null;
+    this.liveTicks = 0;
+    this.pendingEvents.push({
+      event: 'reset',
+      homeScore: this.homeScore,
+      awayScore: this.awayScore,
+    });
+    return true;
+  }
+
   serializeSnapshot(): ReturnType<ServerGameRuntime['serializeSnapshot']> {
     return {
       phase: this.phase,
@@ -485,6 +504,68 @@ describe('server websocket integration', () => {
     },
   );
 
+  it('allows a room player to request an in-match reset_ball', async () => {
+    const url = startTestServer({
+      createGame: () => new ScriptedMatchGame(),
+    });
+    const home = await createClient(url);
+    const away = await createClient(url);
+
+    sendMessage(home, 'hello', {
+      nickname: 'Home',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+    sendMessage(away, 'hello', {
+      nickname: 'Away',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+
+    await waitForMessage(home, 'hello_ack');
+    await waitForMessage(away, 'hello_ack');
+
+    sendMessage(home, 'create_room', {
+      gameId: FOOSBALL_GAME_ID,
+    });
+    const created = await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.players.length === 1,
+    });
+    const roomId = created.payload.roomId;
+
+    sendMessage(away, 'join_room', {
+      roomId,
+      nickname: 'Away',
+    });
+    await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.roomId === roomId && message.payload.players.length === 2,
+    });
+
+    sendMessage(home, 'set_ready', {
+      roomId,
+      ready: true,
+    });
+    sendMessage(away, 'set_ready', {
+      roomId,
+      ready: true,
+    });
+
+    await waitForMessage(home, 'snapshot', {
+      predicate: (message) => message.payload.roomId === roomId && message.payload.phase === 'live',
+    });
+
+    const fromHomeReset = home.messages.length;
+    const fromAwayReset = away.messages.length;
+    sendMessage(home, 'reset_ball', { roomId });
+
+    await waitForMessage(home, 'match_event', {
+      fromIndex: fromHomeReset,
+      predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'reset',
+    });
+    await waitForMessage(away, 'match_event', {
+      fromIndex: fromAwayReset,
+      predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'reset',
+    });
+  });
+
   it('sends initial player_vitals and applies bar purchases', async () => {
     const url = startTestServer();
     const player = await createClient(url);
@@ -539,6 +620,46 @@ describe('server websocket integration', () => {
       throw new Error('Expected insufficient funds purchase failure.');
     }
     expect(insufficientFunds.payload.reason).toBe('insufficient_funds');
+  });
+
+  it('returns open room directory for the requested game type', async () => {
+    const url = startTestServer();
+    const owner = await createClient(url);
+    const requester = await createClient(url);
+
+    sendMessage(owner, 'hello', {
+      nickname: 'Owner',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+    sendMessage(requester, 'hello', {
+      nickname: 'Requester',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+
+    await waitForMessage(owner, 'hello_ack');
+    await waitForMessage(requester, 'hello_ack');
+
+    sendMessage(owner, 'create_room', {
+      gameId: FOOSBALL_GAME_ID,
+    });
+
+    const ownerRoomState = await waitForMessage(owner, 'room_state', {
+      predicate: (message) => message.payload.players.length === 1,
+    });
+
+    const roomId = ownerRoomState.payload.roomId;
+    sendMessage(requester, 'list_rooms', {
+      gameId: FOOSBALL_GAME_ID,
+    });
+
+    const directory = await waitForMessage(requester, 'room_directory', {
+      predicate: (message) => message.payload.rooms.some((room) => room.roomId === roomId),
+    });
+
+    const openRoom = directory.payload.rooms.find((room) => room.roomId === roomId);
+    expect(openRoom).toBeDefined();
+    expect(openRoom?.players).toBe(1);
+    expect(openRoom?.hasOpenSeat).toBe(true);
   });
 
   it('removes the player who sends leave_room', async () => {

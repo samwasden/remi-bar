@@ -1,0 +1,37 @@
+.room-directory-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.room-directory-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.36rem 0;
+  border-bottom: 1px dashed rgb(146 108 69 / 52%);
+}
+
+.room-directory-list li div {
+  display: grid;
+  gap: 0.08rem;
+}
+
+.room-directory-list li strong {
+  font-family: 'IBM Plex Mono', monospace;
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+
+.room-directory-list li span {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.room-directory-list .btn {
+  min-width: 76px;
+  padding: 0.5rem 0.55rem;
+}
