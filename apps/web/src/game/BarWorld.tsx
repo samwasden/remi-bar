@@ -1,7 +1,20 @@
 import { Canvas, useFrame } from '@react-three/fiber';
 import { CapsuleCollider, CuboidCollider, Physics, RigidBody, type RapierRigidBody } from '@react-three/rapier';
-import { useEffect, useMemo, useRef } from 'react';
-import { CanvasTexture, DoubleSide, RepeatWrapping, SRGBColorSpace, Vector3, type Group } from 'three';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Color,
+  CanvasTexture,
+  DoubleSide,
+  Matrix4,
+  RepeatWrapping,
+  SRGBColorSpace,
+  Vector3,
+  type Group,
+  type InstancedMesh as ThreeInstancedMesh,
+} from 'three';
+import { FontLoader, type FontData } from 'three/examples/jsm/loaders/FontLoader.js';
+import { TextGeometry } from 'three/examples/jsm/geometries/TextGeometry.js';
+import helvetikerRegular from 'three/examples/fonts/helvetiker_regular.typeface.json';
 import type { ServerMessage } from '@hack/protocol';
 
 const FLOOR_HALF_SIZE = 12;
@@ -13,14 +26,14 @@ const PLAYER_Y = 1.0;
 const FOOSBALL_TABLE_POSITION = { x: 0, y: 0.9, z: -0.45 };
 const FOOSBALL_ZONE_CENTER = { x: 0, z: FOOSBALL_TABLE_POSITION.z + 2.3 };
 const FOOSBALL_ZONE_RADIUS = 2.3;
-const ROOM_WALL_WIDTH = 14;
-const ROOM_WALL_HEIGHT = 2.2;
+const ROOM_WALL_WIDTH = 22.3;
+const ROOM_WALL_HEIGHT = 2.8;
 const ROOM_WALL_THICKNESS = 0.5;
-const ROOM_SIDE_WALL_SPAN_Z = 23.8;
+const ROOM_SIDE_WALL_SPAN_Z = 36;
 const FRONT_WALL_Z = 10.9;
 const SIDE_WALL_X = 10.9;
 const FRONT_DOOR_WIDTH = 2.6;
-const FRONT_DOOR_HEIGHT = 1.9;
+const FRONT_DOOR_HEIGHT = 2.12;
 const FRONT_WALL_SIDE_WIDTH = (ROOM_WALL_WIDTH - FRONT_DOOR_WIDTH) * 0.5;
 const FRONT_WALL_TOP_HEIGHT = ROOM_WALL_HEIGHT - FRONT_DOOR_HEIGHT;
 const FRONT_DOOR_FRAME_THICKNESS = 0.1;
@@ -29,15 +42,25 @@ const FRONT_DOOR_PANEL_DEPTH = 0.06;
 const FRONT_DOOR_PANEL_WIDTH = FRONT_DOOR_WIDTH * 0.5 - FRONT_DOOR_PANEL_GAP * 0.5;
 const FRONT_DOOR_PANEL_HEIGHT = FRONT_DOOR_HEIGHT - 0.08;
 const FRONT_DOOR_OPEN_ANGLE = Math.PI * 0.36;
+const FRONT_DOOR_CLOSED_ANGLE = Math.PI * 0.02;
 const FRONT_DOOR_PANEL_CENTER_Z =
   FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 - FRONT_DOOR_PANEL_DEPTH * 0.5 - 0.02;
+const OUTSIDE_GROUND_WIDTH = 8.8;
+const OUTSIDE_GROUND_DEPTH = 6.6;
+const OUTSIDE_GROUND_CENTER_Z =
+  FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + OUTSIDE_GROUND_DEPTH * 0.5 + 0.35;
 const PLAYER_SPAWN_X = 0;
 const PLAYER_WORLD_BOUNDS_MARGIN = PLAYER_RADIUS;
-const PLAYER_SPAWN_Z = FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + 0.35;
+const PLAYER_WORLD_MIN_X = -SIDE_WALL_X + PLAYER_WORLD_BOUNDS_MARGIN;
+const PLAYER_WORLD_MAX_X = SIDE_WALL_X - PLAYER_WORLD_BOUNDS_MARGIN;
+const PLAYER_WORLD_MIN_Z = -FLOOR_HALF_SIZE + PLAYER_WORLD_BOUNDS_MARGIN;
+const PLAYER_WORLD_MAX_Z =
+  OUTSIDE_GROUND_CENTER_Z + OUTSIDE_GROUND_DEPTH * 0.5 - PLAYER_WORLD_BOUNDS_MARGIN;
+const PLAYER_SPAWN_Z = OUTSIDE_GROUND_CENTER_Z + OUTSIDE_GROUND_DEPTH * 0.21;
 const NEON_SIGN_POSITION = {
   x: 0,
-  y: ROOM_WALL_HEIGHT + 0.64,
-  z: FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + 0.09,
+  y: ROOM_WALL_HEIGHT - 0.48,
+  z: FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + 0.018,
 };
 const BAR_ZONE_CENTER = { x: 0, z: -7.25 };
 const BAR_ZONE_RADIUS = 2.1;
@@ -1093,13 +1116,13 @@ function PlayerController(
 
     const nextX = clamp(
       currentX + directionX * normalize * PLAYER_SPEED * delta,
-      -FLOOR_HALF_SIZE + PLAYER_WORLD_BOUNDS_MARGIN,
-      FLOOR_HALF_SIZE - PLAYER_WORLD_BOUNDS_MARGIN,
+      PLAYER_WORLD_MIN_X,
+      PLAYER_WORLD_MAX_X,
     );
     const nextZ = clamp(
       currentZ + directionZ * normalize * PLAYER_SPEED * delta,
-      -FLOOR_HALF_SIZE + PLAYER_WORLD_BOUNDS_MARGIN,
-      FLOOR_HALF_SIZE - PLAYER_WORLD_BOUNDS_MARGIN,
+      PLAYER_WORLD_MIN_Z,
+      PLAYER_WORLD_MAX_Z,
     );
     playerPosition.current = { x: nextX, z: nextZ };
 
@@ -1292,6 +1315,198 @@ interface SquareBottleProp {
   neckHeight: number;
 }
 
+interface BrickTransform {
+  position: [number, number, number];
+  scale: [number, number, number];
+  colorHex: number;
+}
+
+interface ProceduralBrickWallProps {
+  position: [number, number, number];
+  width: number;
+  height: number;
+  thickness: number;
+  axis: 'x' | 'z';
+  courseCount?: number;
+  faces?: 'single' | 'both';
+  outwardNormal?: -1 | 1;
+}
+
+function ProceduralBrickWall(props: ProceduralBrickWallProps) {
+  const firstFaceRef = useRef<ThreeInstancedMesh | null>(null);
+  const secondFaceRef = useRef<ThreeInstancedMesh | null>(null);
+  const faces = props.faces ?? 'both';
+  const outwardNormal = props.outwardNormal ?? 1;
+  const normals: ReadonlyArray<-1 | 1> = faces === 'both' ? [-1, 1] : [outwardNormal];
+
+  const transformsByFace = useMemo(() => {
+    const courseCount = Math.max(1, Math.round(props.courseCount ?? 16));
+    const mortarThickness = 0.018;
+    const courseHeight = Math.max(
+      0.08,
+      (props.height - mortarThickness * (courseCount + 1)) / courseCount,
+    );
+    const targetBrickWidth = courseHeight * 2.35;
+    const brickColumns = Math.max(
+      1,
+      Math.floor((props.width + mortarThickness) / (targetBrickWidth + mortarThickness)),
+    );
+    const brickWidth = Math.max(
+      0.16,
+      (props.width - mortarThickness * (brickColumns + 1)) / brickColumns,
+    );
+    const brickDepthBase = Math.min(0.125, props.thickness * 0.38);
+    const minSpan = -props.width * 0.5 + mortarThickness;
+    const maxSpan = props.width * 0.5 - mortarThickness;
+    const wallFaceHalf = props.thickness * 0.5;
+
+    function seededUnit(seed: number): number {
+      const value = Math.sin(seed * 183.113 + 11.17) * 43758.5453;
+      return value - Math.floor(value);
+    }
+
+    return normals.map((normal) => {
+      const transforms: BrickTransform[] = [];
+      for (let row = 0; row < courseCount; row += 1) {
+        const rowYBase =
+          -props.height * 0.5 +
+          mortarThickness +
+          courseHeight * 0.5 +
+          row * (courseHeight + mortarThickness);
+        const rowShift = row % 2 === 1 ? (brickWidth + mortarThickness) * 0.5 : 0;
+        const maxColumnCount = brickColumns + 2;
+
+        for (let column = -1; column <= maxColumnCount; column += 1) {
+          const nominalCenterX =
+            -props.width * 0.5 +
+            mortarThickness +
+            brickWidth * 0.5 +
+            column * (brickWidth + mortarThickness) +
+            rowShift;
+          const nominalLeft = nominalCenterX - brickWidth * 0.5;
+          const nominalRight = nominalCenterX + brickWidth * 0.5;
+          if (nominalRight <= minSpan || nominalLeft >= maxSpan) {
+            continue;
+          }
+
+          const left = Math.max(nominalLeft, minSpan);
+          const right = Math.min(nominalRight, maxSpan);
+          const clampedWidth = right - left;
+          if (clampedWidth < 0.1) {
+            continue;
+          }
+
+          const seedBase = row * 409 + column * 37 + (normal > 0 ? 1 : 2) * 71;
+          const depthScale = 0.92 + seededUnit(seedBase + 1) * 0.2;
+          const brickDepth = brickDepthBase * depthScale;
+          const protrusion = 0.006 + seededUnit(seedBase + 2) * 0.014;
+          const verticalJitter = (seededUnit(seedBase + 3) - 0.5) * 0.008;
+          const brickFaceOffset = wallFaceHalf - brickDepth * 0.5 + protrusion;
+          const hue = 0.03 + (seededUnit(seedBase + 4) - 0.5) * 0.018;
+          const saturation = 0.5 + seededUnit(seedBase + 5) * 0.16;
+          const lightness = 0.18 + seededUnit(seedBase + 6) * 0.12;
+          const brickColorHex = new Color().setHSL(hue, saturation, lightness).getHex();
+          const centerX = (left + right) * 0.5;
+          const centerY = rowYBase + verticalJitter;
+
+          if (props.axis === 'x') {
+            transforms.push({
+              position: [centerX, centerY, normal * brickFaceOffset],
+              scale: [clampedWidth, courseHeight, brickDepth],
+              colorHex: brickColorHex,
+            });
+          } else {
+            transforms.push({
+              position: [normal * brickFaceOffset, centerY, centerX],
+              scale: [brickDepth, courseHeight, clampedWidth],
+              colorHex: brickColorHex,
+            });
+          }
+        }
+      }
+
+      return transforms;
+    });
+  }, [normals, props.axis, props.courseCount, props.height, props.thickness, props.width]);
+
+  const firstFaceTransforms = transformsByFace[0] ?? [];
+  const secondFaceTransforms = transformsByFace[1] ?? [];
+
+  useEffect(() => {
+    const firstMesh = firstFaceRef.current;
+    if (firstMesh !== null) {
+      const matrix = new Matrix4();
+      const color = new Color();
+      firstFaceTransforms.forEach((transform, index) => {
+        matrix.makeScale(transform.scale[0], transform.scale[1], transform.scale[2]);
+        matrix.setPosition(transform.position[0], transform.position[1], transform.position[2]);
+        firstMesh.setMatrixAt(index, matrix);
+        color.setHex(transform.colorHex);
+        firstMesh.setColorAt(index, color);
+      });
+      firstMesh.instanceMatrix.needsUpdate = true;
+      if (firstMesh.instanceColor !== null) {
+        firstMesh.instanceColor.needsUpdate = true;
+      }
+    }
+    const secondMesh = secondFaceRef.current;
+    if (secondMesh !== null) {
+      const matrix = new Matrix4();
+      const color = new Color();
+      secondFaceTransforms.forEach((transform, index) => {
+        matrix.makeScale(transform.scale[0], transform.scale[1], transform.scale[2]);
+        matrix.setPosition(transform.position[0], transform.position[1], transform.position[2]);
+        secondMesh.setMatrixAt(index, matrix);
+        color.setHex(transform.colorHex);
+        secondMesh.setColorAt(index, color);
+      });
+      secondMesh.instanceMatrix.needsUpdate = true;
+      if (secondMesh.instanceColor !== null) {
+        secondMesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }, [firstFaceTransforms, secondFaceTransforms]);
+
+  return (
+    <group position={props.position}>
+      <mesh castShadow receiveShadow>
+        {props.axis === 'x' ? (
+          <boxGeometry args={[props.width, props.height, props.thickness]} />
+        ) : (
+          <boxGeometry args={[props.thickness, props.height, props.width]} />
+        )}
+        <meshStandardMaterial color="#cfbaa6" roughness={0.96} metalness={0.01} />
+      </mesh>
+
+      {firstFaceTransforms.length > 0 ? (
+        <instancedMesh
+          ref={firstFaceRef}
+          args={[undefined, undefined, firstFaceTransforms.length]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+        >
+          <boxGeometry args={[1, 1, 1]} />
+          <meshStandardMaterial vertexColors color="#7a3f2e" roughness={0.86} metalness={0.03} />
+        </instancedMesh>
+      ) : null}
+
+      {secondFaceTransforms.length > 0 ? (
+        <instancedMesh
+          ref={secondFaceRef}
+          args={[undefined, undefined, secondFaceTransforms.length]}
+          castShadow
+          receiveShadow
+          frustumCulled={false}
+        >
+          <boxGeometry args={[1, 1, 1]} />
+          <meshStandardMaterial vertexColors color="#7a3f2e" roughness={0.86} metalness={0.03} />
+        </instancedMesh>
+      ) : null}
+    </group>
+  );
+}
+
 function BarGeometry(props: { gameModeActive: boolean }) {
   const shelfLevels = [1.08, 1.58, 2.08] as const;
   const shelfFrontZ = BACK_BAR_POSITION.z + BACK_BAR_DEPTH * 0.5 + 0.11;
@@ -1303,79 +1518,88 @@ function BarGeometry(props: { gameModeActive: boolean }) {
   const frontDoorPanelCenterY = FRONT_DOOR_PANEL_HEIGHT * 0.5 + 0.02;
   const leftDoorHingeX = -FRONT_DOOR_WIDTH * 0.5 + FRONT_DOOR_FRAME_THICKNESS * 0.35;
   const rightDoorHingeX = FRONT_DOOR_WIDTH * 0.5 - FRONT_DOOR_FRAME_THICKNESS * 0.35;
-  const neonWordLayers = 9;
-  const neonWordDepth = 0.08;
-  const neonWordStep = neonWordDepth / (neonWordLayers - 1);
+  const leftLanternX = -FRONT_DOOR_WIDTH * 0.5 - 0.38;
+  const rightLanternX = FRONT_DOOR_WIDTH * 0.5 + 0.38;
+  const lanternY = 1.52;
+  const lanternZ = FRONT_WALL_Z + ROOM_WALL_THICKNESS * 0.5 + 0.14;
+  const leftDoorRef = useRef<Group>(null);
+  const rightDoorRef = useRef<Group>(null);
+  const [doorProximityActive, setDoorProximityActive] = useState(false);
 
-  const [remiNeonTexture, barNeonTexture] = useMemo(() => {
-    function createWordTexture(params: {
-      text: string;
-      width: number;
-      height: number;
-      font: string;
-      color: string;
-      shadowColor: string;
-      blurLevels: readonly number[];
-      offsetY?: number;
-    }): CanvasTexture {
-      const canvas = document.createElement('canvas');
-      canvas.width = params.width;
-      canvas.height = params.height;
-      const context = canvas.getContext('2d');
-      if (context !== null) {
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        context.textBaseline = 'middle';
-        context.textAlign = 'center';
-        context.font = params.font;
-        const centerX = canvas.width * 0.5;
-        const centerY = canvas.height * (params.offsetY ?? 0.56);
+  const [remiTextGeometry, barTextGeometry, remiWordWidth, barWordWidth] = useMemo(() => {
+    const font = new FontLoader().parse(helvetikerRegular as FontData);
 
-        for (const blur of params.blurLevels) {
-          context.shadowBlur = blur;
-          context.shadowColor = params.shadowColor;
-          context.fillStyle = params.color;
-          context.fillText(params.text, centerX, centerY);
-        }
-        context.shadowBlur = 0;
-        context.fillStyle = params.color;
-        context.fillText(params.text, centerX, centerY);
+    function centerTextGeometry(geometry: TextGeometry): number {
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (bounds !== null) {
+        const width = bounds.max.x - bounds.min.x;
+        geometry.translate(
+          -(bounds.min.x + bounds.max.x) * 0.5,
+          -(bounds.min.y + bounds.max.y) * 0.5,
+          0,
+        );
+        return width;
       }
-
-      const texture = new CanvasTexture(canvas);
-      texture.colorSpace = SRGBColorSpace;
-      texture.needsUpdate = true;
-      return texture;
+      return 0;
     }
 
-    const remiTexture = createWordTexture({
-      text: 'remi',
-      width: 720,
-      height: 256,
-      font: '700 150px "Trebuchet MS", "Arial Black", sans-serif',
-      color: '#ffffff',
-      shadowColor: 'rgba(255,255,255,0.96)',
-      blurLevels: [30, 20, 12, 6],
+    const remiGeometry = new TextGeometry('remi', {
+      font,
+      size: 0.3,
+      depth: 0.045,
+      curveSegments: 32,
+      bevelEnabled: true,
+      bevelThickness: 0.007,
+      bevelSize: 0.004,
+      bevelOffset: 0,
+      bevelSegments: 8,
     });
+    const remiWidth = centerTextGeometry(remiGeometry);
 
-    const barTexture = createWordTexture({
-      text: 'BAR',
-      width: 520,
-      height: 256,
-      font: '400 154px "Century Gothic", "Arial Rounded MT Bold", "Trebuchet MS", sans-serif',
-      color: '#ff5d5d',
-      shadowColor: 'rgba(255,48,48,0.96)',
-      blurLevels: [44, 30, 18, 10],
+    const barGeometry = new TextGeometry('BAR', {
+      font,
+      size: 0.29,
+      depth: 0.04,
+      curveSegments: 32,
+      bevelEnabled: true,
+      bevelThickness: 0.006,
+      bevelSize: 0.003,
+      bevelOffset: 0,
+      bevelSegments: 8,
     });
+    const barWidth = centerTextGeometry(barGeometry);
 
-    return [remiTexture, barTexture] as const;
+    return [remiGeometry, barGeometry, remiWidth, barWidth] as const;
   }, []);
 
   useEffect(() => {
     return () => {
-      remiNeonTexture.dispose();
-      barNeonTexture.dispose();
+      remiTextGeometry.dispose();
+      barTextGeometry.dispose();
     };
-  }, [barNeonTexture, remiNeonTexture]);
+  }, [barTextGeometry, remiTextGeometry]);
+
+  const barWordScaleX = 0.88;
+  const signWordGap = 0.16;
+  const barWordEffectiveWidth = barWordWidth * barWordScaleX;
+  const signWordTotalWidth = remiWordWidth + signWordGap + barWordEffectiveWidth;
+  const remiWordCenterX = -signWordTotalWidth * 0.5 + remiWordWidth * 0.5;
+  const barWordCenterX = signWordTotalWidth * 0.5 - barWordEffectiveWidth * 0.5;
+
+  useFrame((_, delta) => {
+    const leftDoor = leftDoorRef.current;
+    const rightDoor = rightDoorRef.current;
+    if (leftDoor === null || rightDoor === null) {
+      return;
+    }
+
+    const targetLeft = doorProximityActive ? FRONT_DOOR_OPEN_ANGLE : FRONT_DOOR_CLOSED_ANGLE;
+    const targetRight = doorProximityActive ? -FRONT_DOOR_OPEN_ANGLE : -FRONT_DOOR_CLOSED_ANGLE;
+    const doorLerpAlpha = 1 - Math.exp(-delta * 9);
+    leftDoor.rotation.y += (targetLeft - leftDoor.rotation.y) * doorLerpAlpha;
+    rightDoor.rotation.y += (targetRight - rightDoor.rotation.y) * doorLerpAlpha;
+  });
 
   const [roundBottleProps, squareBottleProps] = useMemo(() => {
     const liquorPalette = [
@@ -1501,73 +1725,142 @@ function BarGeometry(props: { gameModeActive: boolean }) {
         <meshStandardMaterial color="#3a2d1e" roughness={0.9} metalness={0.08} />
       </mesh>
 
-      <mesh position={[0, ROOM_WALL_HEIGHT * 0.5, BACK_WALL_Z]} castShadow>
-        <boxGeometry args={[ROOM_WALL_WIDTH, ROOM_WALL_HEIGHT, ROOM_WALL_THICKNESS]} />
-        <meshStandardMaterial color="#5e3f2a" />
-      </mesh>
+      <ProceduralBrickWall
+        position={[0, ROOM_WALL_HEIGHT * 0.5, BACK_WALL_Z]}
+        width={ROOM_WALL_WIDTH}
+        height={ROOM_WALL_HEIGHT}
+        thickness={ROOM_WALL_THICKNESS}
+        axis="x"
+        faces="both"
+      />
 
-      <mesh position={[frontWallLeftCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
-        <boxGeometry args={[FRONT_WALL_SIDE_WIDTH, ROOM_WALL_HEIGHT, ROOM_WALL_THICKNESS]} />
-        <meshStandardMaterial color="#5e3f2a" />
-      </mesh>
+      <ProceduralBrickWall
+        position={[frontWallLeftCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]}
+        width={FRONT_WALL_SIDE_WIDTH}
+        height={ROOM_WALL_HEIGHT}
+        thickness={ROOM_WALL_THICKNESS}
+        axis="x"
+        faces="both"
+      />
 
-      <mesh position={[frontWallRightCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
-        <boxGeometry args={[FRONT_WALL_SIDE_WIDTH, ROOM_WALL_HEIGHT, ROOM_WALL_THICKNESS]} />
-        <meshStandardMaterial color="#5e3f2a" />
-      </mesh>
+      <ProceduralBrickWall
+        position={[frontWallRightCenterX, ROOM_WALL_HEIGHT * 0.5, FRONT_WALL_Z]}
+        width={FRONT_WALL_SIDE_WIDTH}
+        height={ROOM_WALL_HEIGHT}
+        thickness={ROOM_WALL_THICKNESS}
+        axis="x"
+        faces="both"
+      />
 
-      <mesh position={[0, frontWallTopCenterY, FRONT_WALL_Z]} castShadow>
-        <boxGeometry args={[FRONT_DOOR_WIDTH, FRONT_WALL_TOP_HEIGHT, ROOM_WALL_THICKNESS]} />
-        <meshStandardMaterial color="#5e3f2a" />
-      </mesh>
+      <ProceduralBrickWall
+        position={[0, frontWallTopCenterY, FRONT_WALL_Z]}
+        width={FRONT_DOOR_WIDTH}
+        height={FRONT_WALL_TOP_HEIGHT}
+        thickness={ROOM_WALL_THICKNESS}
+        axis="x"
+        courseCount={4}
+        faces="both"
+      />
 
-      <mesh position={[-SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]} castShadow>
-        <boxGeometry args={[ROOM_WALL_THICKNESS, ROOM_WALL_HEIGHT, ROOM_SIDE_WALL_SPAN_Z]} />
-        <meshStandardMaterial color="#5e3f2a" />
-      </mesh>
+      <ProceduralBrickWall
+        position={[-SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]}
+        width={ROOM_SIDE_WALL_SPAN_Z}
+        height={ROOM_WALL_HEIGHT}
+        thickness={ROOM_WALL_THICKNESS}
+        axis="z"
+        faces="both"
+      />
 
-      <mesh position={[SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]} castShadow>
-        <boxGeometry args={[ROOM_WALL_THICKNESS, ROOM_WALL_HEIGHT, ROOM_SIDE_WALL_SPAN_Z]} />
-        <meshStandardMaterial color="#5e3f2a" />
-      </mesh>
+      <ProceduralBrickWall
+        position={[SIDE_WALL_X, ROOM_WALL_HEIGHT * 0.5, 0]}
+        width={ROOM_SIDE_WALL_SPAN_Z}
+        height={ROOM_WALL_HEIGHT}
+        thickness={ROOM_WALL_THICKNESS}
+        axis="z"
+        faces="both"
+      />
 
       <mesh position={[0, 0.02, FRONT_WALL_Z + 0.95]} receiveShadow>
         <boxGeometry args={[6.2, 0.04, 1.8]} />
         <meshStandardMaterial color="#2c2a29" roughness={0.82} metalness={0.06} />
       </mesh>
-
-      <mesh position={[0, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z - 0.03]} castShadow>
-        <boxGeometry args={[3.95, 0.96, 0.06]} />
-        <meshStandardMaterial color="#101010" roughness={0.55} metalness={0.28} />
+      <mesh position={[0, -0.05, OUTSIDE_GROUND_CENTER_Z]} receiveShadow>
+        <boxGeometry args={[OUTSIDE_GROUND_WIDTH, 0.1, OUTSIDE_GROUND_DEPTH]} />
+        <meshStandardMaterial color="#23292f" roughness={0.88} metalness={0.06} />
       </mesh>
-      <group position={[NEON_SIGN_POSITION.x - 0.88, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z - 0.005]}>
-        {Array.from({ length: neonWordLayers }, (_, layer) => (
-          <mesh key={`remi-neon-layer-${layer}`} position={[0, 0, layer * neonWordStep]}>
-            <planeGeometry args={[1.48, 0.62]} />
-            <meshBasicMaterial
-              map={remiNeonTexture}
-              alphaTest={0.16}
-              color={layer === neonWordLayers - 1 ? '#ffffff' : '#e6e6e6'}
-              toneMapped={false}
-            />
-          </mesh>
-        ))}
+      <pointLight
+        position={[SIDE_WALL_X - 1.2, 3.15, OUTSIDE_GROUND_CENTER_Z + OUTSIDE_GROUND_DEPTH * 0.92]}
+        intensity={2.35}
+        distance={15}
+        color="#ffd0a8"
+      />
+      <mesh position={[leftLanternX, lanternY, lanternZ]} castShadow>
+        <cylinderGeometry args={[0.045, 0.05, 0.2, 12]} />
+        <meshStandardMaterial color="#3a2a1f" roughness={0.5} metalness={0.35} />
+      </mesh>
+      <mesh position={[rightLanternX, lanternY, lanternZ]} castShadow>
+        <cylinderGeometry args={[0.045, 0.05, 0.2, 12]} />
+        <meshStandardMaterial color="#3a2a1f" roughness={0.5} metalness={0.35} />
+      </mesh>
+      <pointLight
+        position={[leftLanternX, lanternY, lanternZ + 0.03]}
+        intensity={2.0}
+        distance={4.8}
+        color="#ffc88c"
+      />
+      <pointLight
+        position={[rightLanternX, lanternY, lanternZ + 0.03]}
+        intensity={2.0}
+        distance={4.8}
+        color="#ffc88c"
+      />
+
+      <group
+        position={[NEON_SIGN_POSITION.x + remiWordCenterX, NEON_SIGN_POSITION.y - 0.02, NEON_SIGN_POSITION.z + 0.02]}
+        renderOrder={40}
+      >
+        <mesh geometry={remiTextGeometry} castShadow>
+          <meshStandardMaterial
+            color="#f6f6f6"
+            emissive="#ffffff"
+            emissiveIntensity={1.45}
+            roughness={0.22}
+            metalness={0.06}
+          />
+        </mesh>
+        <mesh
+          geometry={remiTextGeometry}
+          scale={[1.06, 1.06, 1.01]}
+          position={[0, 0, -0.004]}
+          renderOrder={39}
+        >
+          <meshBasicMaterial color="#ffffff" transparent opacity={0.24} depthWrite={false} toneMapped={false} />
+        </mesh>
       </group>
-      <group position={[NEON_SIGN_POSITION.x + 0.92, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z - 0.005]}>
-        {Array.from({ length: neonWordLayers }, (_, layer) => (
-          <mesh key={`bar-neon-layer-${layer}`} position={[0, 0, layer * neonWordStep]}>
-            <planeGeometry args={[1.36, 0.62]} />
-            <meshBasicMaterial
-              map={barNeonTexture}
-              alphaTest={0.16}
-              color={layer === neonWordLayers - 1 ? '#ff6969' : '#ff4b4b'}
-              toneMapped={false}
-            />
-          </mesh>
-        ))}
+
+      <group
+        position={[NEON_SIGN_POSITION.x + barWordCenterX, NEON_SIGN_POSITION.y - 0.02, NEON_SIGN_POSITION.z + 0.02]}
+        scale={[barWordScaleX, 1, 1]}
+        renderOrder={42}
+      >
+        <mesh geometry={barTextGeometry} castShadow>
+          <meshStandardMaterial
+            color="#ff7575"
+            emissive="#ff2d2d"
+            emissiveIntensity={1.55}
+            roughness={0.2}
+            metalness={0.05}
+          />
+        </mesh>
+        <mesh
+          geometry={barTextGeometry}
+          scale={[1.08, 1.08, 1.01]}
+          position={[0, 0, -0.004]}
+          renderOrder={41}
+        >
+          <meshBasicMaterial color="#ff4d4d" transparent opacity={0.26} depthWrite={false} toneMapped={false} />
+        </mesh>
       </group>
-      <pointLight position={[-1.05, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z + 0.24]} intensity={2.2} distance={4.6} color="#ffffff" />
-      <pointLight position={[1.22, NEON_SIGN_POSITION.y, NEON_SIGN_POSITION.z + 0.24]} intensity={3.0} distance={5.6} color="#ff3d3d" />
 
       <mesh position={[-FRONT_DOOR_WIDTH * 0.5, FRONT_DOOR_HEIGHT * 0.5, FRONT_WALL_Z]} castShadow>
         <boxGeometry args={[FRONT_DOOR_FRAME_THICKNESS, FRONT_DOOR_HEIGHT, ROOM_WALL_THICKNESS * 0.92]} />
@@ -1598,7 +1891,11 @@ function BarGeometry(props: { gameModeActive: boolean }) {
         <meshStandardMaterial color="#473427" roughness={0.7} metalness={0.08} />
       </mesh>
 
-      <group position={[leftDoorHingeX, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z]} rotation={[0, FRONT_DOOR_OPEN_ANGLE, 0]}>
+      <group
+        ref={leftDoorRef}
+        position={[leftDoorHingeX, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z]}
+        rotation={[0, FRONT_DOOR_CLOSED_ANGLE, 0]}
+      >
         <mesh position={[FRONT_DOOR_PANEL_WIDTH * 0.5, 0, 0]} castShadow>
           <boxGeometry args={[FRONT_DOOR_PANEL_WIDTH, FRONT_DOOR_PANEL_HEIGHT, FRONT_DOOR_PANEL_DEPTH]} />
           <meshStandardMaterial color="#2a1e18" roughness={0.56} metalness={0.24} />
@@ -1609,7 +1906,11 @@ function BarGeometry(props: { gameModeActive: boolean }) {
         </mesh>
       </group>
 
-      <group position={[rightDoorHingeX, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z]} rotation={[0, -FRONT_DOOR_OPEN_ANGLE, 0]}>
+      <group
+        ref={rightDoorRef}
+        position={[rightDoorHingeX, frontDoorPanelCenterY, FRONT_DOOR_PANEL_CENTER_Z]}
+        rotation={[0, -FRONT_DOOR_CLOSED_ANGLE, 0]}
+      >
         <mesh position={[-FRONT_DOOR_PANEL_WIDTH * 0.5, 0, 0]} castShadow>
           <boxGeometry args={[FRONT_DOOR_PANEL_WIDTH, FRONT_DOOR_PANEL_HEIGHT, FRONT_DOOR_PANEL_DEPTH]} />
           <meshStandardMaterial color="#2a1e18" roughness={0.56} metalness={0.24} />
@@ -1628,6 +1929,20 @@ function BarGeometry(props: { gameModeActive: boolean }) {
         <cylinderGeometry args={[0.012, 0.012, 0.18, 14]} />
         <meshStandardMaterial color="#d7b17b" roughness={0.36} metalness={0.44} />
       </mesh>
+
+      <RigidBody type="fixed" colliders={false}>
+        <CuboidCollider
+          sensor
+          args={[FRONT_DOOR_WIDTH * 0.65, FRONT_DOOR_HEIGHT * 0.56, 1.45]}
+          position={[0, FRONT_DOOR_HEIGHT * 0.56, FRONT_WALL_Z + 0.88]}
+          onIntersectionEnter={() => {
+            setDoorProximityActive(true);
+          }}
+          onIntersectionExit={() => {
+            setDoorProximityActive(false);
+          }}
+        />
+      </RigidBody>
 
       {showBarDecor ? (
         <>
@@ -1983,6 +2298,10 @@ function StaticColliders(props: { gameModeActive: boolean }) {
   return (
     <RigidBody type="fixed" colliders={false}>
       <CuboidCollider args={[FLOOR_HALF_SIZE, 0.2, FLOOR_HALF_SIZE]} position={[0, -0.2, 0]} />
+      <CuboidCollider
+        args={[OUTSIDE_GROUND_WIDTH * 0.5, 0.2, OUTSIDE_GROUND_DEPTH * 0.5]}
+        position={[0, -0.2, OUTSIDE_GROUND_CENTER_Z]}
+      />
       <CuboidCollider
         args={[ROOM_WALL_WIDTH * 0.5, ROOM_WALL_HEIGHT * 0.5, ROOM_WALL_THICKNESS * 0.5]}
         position={[0, ROOM_WALL_HEIGHT * 0.5, BACK_WALL_Z]}
