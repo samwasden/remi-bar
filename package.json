@@ -6,6 +6,7 @@
   "packageManager": "pnpm@10.5.2",
   "scripts": {
     "dev": "pnpm -r --parallel --if-present run dev",
+    "dev:host": "pnpm -r --parallel --if-present run dev:host",
     "build": "pnpm -r --if-present run build",
     "test": "pnpm -r --if-present run test",
     "lint": "pnpm -r --if-present run lint",

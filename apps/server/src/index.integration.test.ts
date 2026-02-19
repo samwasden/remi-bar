@@ -6,6 +6,7 @@ import {
   FOOSBALL_GAME_ID,
   MATCH_WIN_REWARD_CENTS,
   STARTING_CASH_CENTS,
+  STARTING_VITAL_SEGMENTS,
   VITAL_SEGMENTS_PER_BAR,
 } from '@hack/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -497,10 +498,10 @@ describe('server websocket integration', () => {
     const initialVitals = await waitForMessage(player, 'player_vitals');
     expect(initialVitals.payload.cashCents).toBe(STARTING_CASH_CENTS);
     expect(initialVitals.payload.vitals).toEqual({
-      beer: VITAL_SEGMENTS_PER_BAR,
-      caffeine: VITAL_SEGMENTS_PER_BAR,
-      nicotine: VITAL_SEGMENTS_PER_BAR,
-      water: VITAL_SEGMENTS_PER_BAR,
+      beer: STARTING_VITAL_SEGMENTS,
+      caffeine: STARTING_VITAL_SEGMENTS,
+      nicotine: STARTING_VITAL_SEGMENTS,
+      water: STARTING_VITAL_SEGMENTS,
     });
 
     const purchaseFromIndex = player.messages.length;

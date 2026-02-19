@@ -1,0 +1,44 @@
+import type { ClientMessage, ServerMessage } from '@hack/protocol';
+
+export type SocketState = 'connecting' | 'open' | 'closed';
+export type RoomStatePayload = Extract<ServerMessage, { type: 'room_state' }>['payload'];
+export type SnapshotPayload = Extract<ServerMessage, { type: 'snapshot' }>['payload'];
+export type MatchEventPayload = Extract<ServerMessage, { type: 'match_event' }>['payload'];
+export type PlayerVitalsPayload = Extract<ServerMessage, { type: 'player_vitals' }>['payload'];
+export type BarPurchaseResultPayload = Extract<ServerMessage, { type: 'bar_purchase_result' }>['payload'];
+
+export type ClientMessageType = ClientMessage['type'];
+export type PayloadFor<TType extends ClientMessageType> = Extract<ClientMessage, { type: TType }>['payload'];
+
+export interface NetworkSimulationConfig {
+  enabled: boolean;
+  latencyMs: number;
+  jitterMs: number;
+  dropRate: number;
+}
+
+export interface UseGameSocketOptions {
+  url: string;
+  initialNickname: string;
+}
+
+export interface UseGameSocketResult {
+  socketState: SocketState;
+  playerId: string | null;
+  didReconnect: boolean;
+  networkSimulation: NetworkSimulationConfig;
+  roomState: RoomStatePayload | null;
+  latestSnapshot: SnapshotPayload | null;
+  lastMatchEvent: MatchEventPayload | null;
+  playerVitals: PlayerVitalsPayload | null;
+  lastBarPurchaseResult: BarPurchaseResultPayload | null;
+  latencyMs: number | null;
+  lastError: string | null;
+  sendHello: (nickname: string) => void;
+  createRoom: () => void;
+  joinRoom: (roomId: string, nickname: string) => void;
+  leaveRoom: (roomId: string) => void;
+  setReady: (roomId: string, ready: boolean) => void;
+  sendPlayerInput: (payload: PayloadFor<'player_input'>) => void;
+  sendBarPurchase: (payload: PayloadFor<'bar_purchase'>) => void;
+}

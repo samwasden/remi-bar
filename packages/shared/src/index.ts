@@ -16,6 +16,7 @@ export const STARTING_CASH_CENTS = 1_000;
 export const MATCH_WIN_REWARD_CENTS = 1_000;
 
 export const VITAL_SEGMENTS_PER_BAR = 4;
+export const STARTING_VITAL_SEGMENTS = 2;
 export const VITAL_IDS = ['beer', 'caffeine', 'nicotine', 'water'] as const;
 export type VitalId = (typeof VITAL_IDS)[number];
 
@@ -34,11 +35,12 @@ export const VITAL_DECAY_INTERVAL_MS: Record<VitalId, number> = {
 };
 
 export function createFullVitals(): PlayerVitals {
+  const initialValue = Math.max(0, Math.min(VITAL_SEGMENTS_PER_BAR, STARTING_VITAL_SEGMENTS));
   return {
-    beer: VITAL_SEGMENTS_PER_BAR,
-    caffeine: VITAL_SEGMENTS_PER_BAR,
-    nicotine: VITAL_SEGMENTS_PER_BAR,
-    water: VITAL_SEGMENTS_PER_BAR,
+    beer: initialValue,
+    caffeine: initialValue,
+    nicotine: initialValue,
+    water: initialValue,
   };
 }
 

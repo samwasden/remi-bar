@@ -1,0 +1,53 @@
+:root {
+  --bg: #0f0b09;
+  --panel: #1a120d;
+  --panel-border: #6a4b30;
+  --text: #f4ece3;
+  --muted: #cfb495;
+  --accent: #f0b56a;
+  --accent-strong: #e77c3e;
+  --danger: #f08686;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+}
+
+body {
+  font-family: 'Space Grotesk', 'Avenir Next', sans-serif;
+  background:
+    radial-gradient(circle at 12% 12%, rgb(99 49 21 / 34%), transparent 42%),
+    radial-gradient(circle at 82% 0%, rgb(255 167 84 / 12%), transparent 36%),
+    linear-gradient(140deg, #130f0c 0%, #100d0a 42%, #080706 100%);
+  color: var(--text);
+}
+
+.app-shell {
+  width: 100%;
+  height: 100dvh;
+  min-height: 100vh;
+}
+
+.viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+}
+
+.viewport canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}

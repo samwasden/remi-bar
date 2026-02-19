@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { STARTING_CASH_CENTS, VITAL_SEGMENTS_PER_BAR } from '@hack/shared';
+import { STARTING_CASH_CENTS, STARTING_VITAL_SEGMENTS } from '@hack/shared';
 import type { WebSocket } from 'ws';
 
 import { RoomManager, SessionManager } from './managers';
@@ -15,10 +15,10 @@ describe('SessionManager defaults', () => {
 
     expect(session.cashCents).toBe(STARTING_CASH_CENTS);
     expect(session.vitals).toEqual({
-      beer: VITAL_SEGMENTS_PER_BAR,
-      caffeine: VITAL_SEGMENTS_PER_BAR,
-      nicotine: VITAL_SEGMENTS_PER_BAR,
-      water: VITAL_SEGMENTS_PER_BAR,
+      beer: STARTING_VITAL_SEGMENTS,
+      caffeine: STARTING_VITAL_SEGMENTS,
+      nicotine: STARTING_VITAL_SEGMENTS,
+      water: STARTING_VITAL_SEGMENTS,
     });
   });
 });

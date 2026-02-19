@@ -1,0 +1,125 @@
+.foosball-sim-card {
+  border: 1px solid rgb(176 129 82 / 46%);
+  border-radius: 12px;
+  background: rgb(14 10 8 / 82%);
+  padding: 0.75rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.foosball-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.foosball-title {
+  margin: 0;
+  font-weight: 700;
+  color: var(--accent);
+  font-size: 0.9rem;
+}
+
+.foosball-meta {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.foosball-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.foosball-table {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1.35 / 1;
+  border-radius: 12px;
+  border: 1px solid rgb(192 150 104 / 50%);
+  background:
+    radial-gradient(circle at 20% 20%, rgb(75 138 91 / 30%), transparent 45%),
+    linear-gradient(180deg, #2d7347, #225b38);
+  overflow: hidden;
+}
+
+.foosball-center-line {
+  position: absolute;
+  inset: 50% 0 auto 0;
+  height: 1px;
+  background: rgb(251 236 211 / 80%);
+}
+
+.foosball-goal {
+  position: absolute;
+  width: 32%;
+  height: 4px;
+  left: 34%;
+  background: rgb(251 236 211 / 68%);
+}
+
+.foosball-goal.home {
+  top: 0;
+}
+
+.foosball-goal.away {
+  bottom: 0;
+}
+
+.foosball-rod {
+  position: absolute;
+  left: 6%;
+  width: 88%;
+  height: 2px;
+  margin-top: -1px;
+  background: rgb(41 28 16 / 88%);
+}
+
+.foosball-rod.active {
+  box-shadow: 0 0 0 1px rgb(255 191 123 / 80%);
+}
+
+.foosball-figure {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  margin-top: -4px;
+  border-radius: 999px;
+}
+
+.foosball-figure.home {
+  background: #f9b36f;
+}
+
+.foosball-figure.away {
+  background: #7fb8f9;
+}
+
+.foosball-figure.active {
+  transform: scale(1.24);
+}
+
+.foosball-ball {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: #fefefe;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 30%);
+}
+
+.foosball-stats {
+  display: grid;
+  gap: 0.18rem;
+}
+
+.foosball-stats p {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+.foosball-event {
+  color: var(--accent);
+}
