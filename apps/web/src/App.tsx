@@ -3,19 +3,24 @@ import { useEffect, useMemo, useState } from 'react';
 import { BarShopOverlay } from './app/BarShopOverlay';
 import { FoosballRoomOverlay } from './app/FoosballRoomOverlay';
 import { HudOverlay } from './app/HudOverlay';
+import { PoolRoomOverlay } from './app/PoolRoomOverlay';
 import { VitalsOverlay } from './app/VitalsOverlay';
+import { useRoomActions } from './app/useRoomActions';
+import { usePoolControls } from './app/usePoolControls';
 import type { Position2D, Team } from './app/appTypes';
-import { type BarItemId, pingQuality, websocketUrl } from './app/appUtils';
+import { pingQuality, websocketUrl } from './app/appUtils';
 import { useFoosballControls } from './app/useFoosballControls';
 import { BarWorld } from './game/BarWorld';
 import { useFoosballInterpolation } from './game/useFoosballInterpolation';
 import { useGameSocket } from './network/useGameSocket';
+import { FOOSBALL_GAME_ID, POOL_GAME_ID } from '@hack/shared';
 
 export function App() {
   const [nickname, setNickname] = useState('Player');
   const [roomIdInput, setRoomIdInput] = useState('');
   const [playerPosition, setPlayerPosition] = useState<Position2D>({ x: 0, z: 8 });
   const [nearFoosball, setNearFoosball] = useState(false);
+  const [nearPool, setNearPool] = useState(false);
   const [nearBar, setNearBar] = useState(false);
   const [localMessage, setLocalMessage] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -24,20 +29,20 @@ export function App() {
   const socket = useGameSocket({ url: socketUrl, initialNickname: nickname });
 
   const roomState = socket.roomState;
-  const activeRoomSnapshot =
-    roomState !== null && socket.latestSnapshot?.roomId === roomState.roomId
-      ? socket.latestSnapshot
-      : null;
+  const inFoosballRoom = roomState?.gameId === FOOSBALL_GAME_ID;
+  const inPoolRoom = roomState?.gameId === POOL_GAME_ID;
+  const activeRoomSnapshot = inFoosballRoom && socket.latestSnapshot?.roomId === roomState?.roomId ? socket.latestSnapshot : null;
+  const activePoolSnapshot = inPoolRoom && socket.latestPoolSnapshot?.roomId === roomState?.roomId ? socket.latestPoolSnapshot : null;
   const interpolatedSnapshot = useFoosballInterpolation(activeRoomSnapshot);
   const hudSnapshot = activeRoomSnapshot ?? interpolatedSnapshot;
 
   const inRoom = roomState !== null;
-  const activePlayer =
-    roomState?.players.find((player) => player.playerId === socket.playerId) ?? null;
+  const activePlayer = roomState?.players.find((player) => player.playerId === socket.playerId) ?? null;
   const homePlayer = roomState?.players[0] ?? null;
   const awayPlayer = roomState?.players[1] ?? null;
   const hasDisconnectedPlayer = roomState?.players.some((player) => !player.connected) ?? false;
-  const canShowFoosballPanel = nearFoosball || inRoom;
+  const canShowFoosballPanel = inFoosballRoom || (!inRoom && nearFoosball && !nearPool);
+  const canShowPoolPanel = inPoolRoom || (!inRoom && nearPool);
   const allPlayersReady =
     roomState !== null && roomState.players.length > 1 && roomState.players.every((player) => player.ready);
   const lastMatchEvent =
@@ -45,24 +50,27 @@ export function App() {
       ? socket.lastMatchEvent
       : null;
 
-  const playerIndex =
-    roomState?.players.findIndex((player) => player.playerId === socket.playerId) ?? -1;
+  const playerIndex = roomState?.players.findIndex((player) => player.playerId === socket.playerId) ?? -1;
   const localTeam: Team | null = playerIndex === 0 ? 'home' : playerIndex === 1 ? 'away' : null;
-  const matchCameraActive = inRoom && hudSnapshot !== null && hudSnapshot.phase !== 'waiting';
-  const canShowBarPanel = nearBar && !matchCameraActive;
+  const matchCameraActive = inFoosballRoom && hudSnapshot !== null && hudSnapshot.phase !== 'waiting';
+  const poolCameraActive = inPoolRoom && activePoolSnapshot !== null && activePoolSnapshot.phase !== 'waiting';
+  const gameModeActive = matchCameraActive || poolCameraActive;
+  const canShowBarPanel = nearBar && !gameModeActive;
   const canShowFoosballOverlay = canShowFoosballPanel && !canShowBarPanel;
+  const canShowPoolOverlay = canShowPoolPanel && !canShowBarPanel && !canShowFoosballOverlay;
   const controlsEnabled =
-    roomState !== null &&
+    inFoosballRoom &&
     localTeam !== null &&
     socket.latestSnapshot !== null &&
     (socket.latestSnapshot.phase === 'countdown' ||
       socket.latestSnapshot.phase === 'live' ||
       socket.latestSnapshot.phase === 'goal_pause');
   const compactFoosballOverlay =
-    roomState !== null &&
+    inFoosballRoom &&
     allPlayersReady &&
     hudSnapshot !== null &&
     (hudSnapshot.phase === 'countdown' || hudSnapshot.phase === 'live' || hudSnapshot.phase === 'goal_pause');
+  const compactPoolOverlay = inPoolRoom && poolCameraActive;
 
   const { lastSentSeq } = useFoosballControls({
     roomId: roomState?.roomId ?? null,
@@ -74,30 +82,41 @@ export function App() {
     sendPlayerInput: socket.sendPlayerInput,
   });
 
+  const poolControls = usePoolControls({
+    roomId: roomState?.roomId ?? null,
+    localTeam,
+    activePlayerPresent: activePlayer !== null,
+    controlsEnabled: poolCameraActive,
+    socketState: socket.socketState,
+    poolSnapshot: activePoolSnapshot,
+    sendPoolShot: socket.sendPoolShot,
+    sendPoolCueBallPlacement: socket.sendPoolCueBallPlacement,
+  });
+
   const lastAckedSeq =
     socket.playerId === null
       ? 0
       : activeRoomSnapshot?.lastProcessedSeqByPlayer[socket.playerId] ?? 0;
   const currentPingQuality = pingQuality(socket.latencyMs, socket.socketState);
-  const phaseRemainingMs =
-    hudSnapshot?.phaseEndsAtMs === null || hudSnapshot?.phaseEndsAtMs === undefined
-      ? null
-      : Math.max(0, hudSnapshot.phaseEndsAtMs - nowMs);
+  const phaseRemainingMs = hudSnapshot?.phaseEndsAtMs === null || hudSnapshot?.phaseEndsAtMs === undefined ? null : Math.max(0, hudSnapshot.phaseEndsAtMs - nowMs);
+  const foosballRoomDirectory = socket.roomDirectory?.gameId === FOOSBALL_GAME_ID ? socket.roomDirectory : null;
+  const poolRoomDirectory = socket.roomDirectory?.gameId === POOL_GAME_ID ? socket.roomDirectory : null;
+  const roomDirectoryGameId = canShowFoosballOverlay && !compactFoosballOverlay ? FOOSBALL_GAME_ID : canShowPoolOverlay && !compactPoolOverlay ? POOL_GAME_ID : null;
 
   useEffect(() => {
-    if (!canShowFoosballOverlay || compactFoosballOverlay || socket.socketState !== 'open') {
+    if (roomDirectoryGameId === null || socket.socketState !== 'open') {
       return;
     }
 
-    socket.requestRoomDirectory();
+    socket.requestRoomDirectory(roomDirectoryGameId);
     const refresh = window.setInterval(() => {
-      socket.requestRoomDirectory();
+      socket.requestRoomDirectory(roomDirectoryGameId);
     }, 3000);
 
     return () => {
       window.clearInterval(refresh);
     };
-  }, [canShowFoosballOverlay, compactFoosballOverlay, socket.requestRoomDirectory, socket.socketState]);
+  }, [roomDirectoryGameId, socket.requestRoomDirectory, socket.socketState]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -108,80 +127,26 @@ export function App() {
     };
   }, []);
 
-  function handleNicknameBlur(): void {
-    const trimmed = nickname.trim();
-    if (trimmed.length === 0) {
-      setLocalMessage('Nickname cannot be empty.');
-      return;
-    }
-
-    if (trimmed !== nickname) {
-      setNickname(trimmed);
-    }
-
-    socket.sendHello(trimmed);
-    setLocalMessage(null);
-  }
-
-  function handleCreateRoom(): void {
-    socket.createRoom();
-    setLocalMessage('Room created. Share the room ID to invite another player.');
-  }
-
-  function handleJoinRoom(): void {
-    const trimmedRoomId = roomIdInput.trim();
-    const trimmedNickname = nickname.trim();
-
-    if (trimmedRoomId.length === 0) {
-      setLocalMessage('Room ID is required to join.');
-      return;
-    }
-    if (trimmedNickname.length === 0) {
-      setLocalMessage('Nickname cannot be empty.');
-      return;
-    }
-
-    socket.joinRoom(trimmedRoomId, trimmedNickname);
-    setLocalMessage(null);
-  }
-
-  function handleJoinDirectoryRoom(roomId: string): void {
-    const trimmedNickname = nickname.trim();
-    if (trimmedNickname.length === 0) {
-      setLocalMessage('Nickname cannot be empty.');
-      return;
-    }
-
-    setRoomIdInput(roomId);
-    socket.joinRoom(roomId, trimmedNickname);
-    setLocalMessage(null);
-  }
-
-  function handleLeaveRoom(): void {
-    if (roomState === null) {
-      return;
-    }
-    socket.leaveRoom(roomState.roomId);
-    setLocalMessage('You left the room.');
-  }
-
-  function handleToggleReady(): void {
-    if (roomState === null || activePlayer === null) {
-      return;
-    }
-    socket.setReady(roomState.roomId, !activePlayer.ready);
-  }
-
-  function handleResetBall(): void {
-    if (roomState === null) {
-      return;
-    }
-    socket.resetBall(roomState.roomId);
-  }
-
-  function handleBarPurchase(itemId: BarItemId): void {
-    socket.sendBarPurchase({ itemId });
-  }
+  const {
+    handleNicknameBlur,
+    handleCreateRoom,
+    handleJoinRoom,
+    handleJoinDirectoryRoom,
+    handleLeaveRoom,
+    handleToggleReady,
+    handleResetBall,
+    handleBarPurchase,
+  } = useRoomActions({
+    nickname,
+    setNickname,
+    roomIdInput,
+    setRoomIdInput,
+    roomState,
+    activePlayerReady: activePlayer?.ready ?? false,
+    inFoosballRoom,
+    socket,
+    setLocalMessage,
+  });
 
   return (
     <main className="app-shell">
@@ -189,10 +154,17 @@ export function App() {
         <BarWorld
           onPlayerMove={setPlayerPosition}
           onNearFoosballChange={setNearFoosball}
+          onNearPoolChange={setNearPool}
           onNearBarChange={setNearBar}
           snapshot={hudSnapshot}
+          poolSnapshot={activePoolSnapshot}
           localTeam={localTeam}
           matchCameraActive={matchCameraActive}
+          poolCameraActive={poolCameraActive}
+          poolAimAngle={poolControls.aimAngle}
+          poolShotPower={poolControls.shotPower}
+          poolCueBallPlacement={poolControls.cueBallPlacement}
+          poolCanPlaceCueBall={poolControls.canPlaceCueBall}
           homePlayerName={homePlayer?.nickname ?? 'HOME'}
           awayPlayerName={awayPlayer?.nickname ?? 'AWAY'}
         />
@@ -223,8 +195,8 @@ export function App() {
           visible={canShowFoosballOverlay}
           nickname={nickname}
           roomIdInput={roomIdInput}
-          roomState={roomState}
-          roomDirectory={socket.roomDirectory}
+          roomState={inFoosballRoom ? roomState : null}
+          roomDirectory={foosballRoomDirectory}
           activePlayerReady={activePlayer?.ready ?? false}
           allPlayersReady={allPlayersReady}
           hasDisconnectedPlayer={hasDisconnectedPlayer}
@@ -236,11 +208,39 @@ export function App() {
           onNicknameChange={setNickname}
           onNicknameBlur={handleNicknameBlur}
           onRoomIdChange={setRoomIdInput}
-          onCreateRoom={handleCreateRoom}
+          onCreateRoom={() => handleCreateRoom(FOOSBALL_GAME_ID)}
           onJoinRoom={handleJoinRoom}
           onJoinDirectoryRoom={handleJoinDirectoryRoom}
           onToggleReady={handleToggleReady}
           onResetBall={handleResetBall}
+          onLeaveRoom={handleLeaveRoom}
+        />
+        <PoolRoomOverlay
+          visible={canShowPoolOverlay}
+          nickname={nickname}
+          roomIdInput={roomIdInput}
+          roomState={inPoolRoom ? roomState : null}
+          roomDirectory={poolRoomDirectory}
+          activePlayerReady={activePlayer?.ready ?? false}
+          allPlayersReady={allPlayersReady}
+          hasDisconnectedPlayer={hasDisconnectedPlayer}
+          socketPlayerId={socket.playerId}
+          lastError={socket.lastError}
+          localMessage={localMessage}
+          compactInMatch={compactPoolOverlay}
+          poolSnapshot={activePoolSnapshot}
+          localTeam={localTeam}
+          poolAimAngle={poolControls.aimAngle}
+          poolShotPower={poolControls.shotPower}
+          poolCanControlTurn={poolControls.canControlTurn}
+          poolCanPlaceCueBall={poolControls.canPlaceCueBall}
+          onNicknameChange={setNickname}
+          onNicknameBlur={handleNicknameBlur}
+          onRoomIdChange={setRoomIdInput}
+          onCreateRoom={() => handleCreateRoom(POOL_GAME_ID)}
+          onJoinRoom={handleJoinRoom}
+          onJoinDirectoryRoom={handleJoinDirectoryRoom}
+          onToggleReady={handleToggleReady}
           onLeaveRoom={handleLeaveRoom}
         />
       </section>

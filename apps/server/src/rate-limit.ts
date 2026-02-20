@@ -55,7 +55,11 @@ export function evaluateRateLimit(
     };
   }
 
-  if (messageType === 'player_input') {
+  if (
+    messageType === 'player_input' ||
+    messageType === 'pool_shot' ||
+    messageType === 'pool_place_cue_ball'
+  ) {
     state.inputMessageCount += 1;
     if (state.inputMessageCount > config.maxInputMessagesPerWindow) {
       return {

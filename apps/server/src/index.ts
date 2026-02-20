@@ -10,8 +10,15 @@ import {
   type FoosballMatchEvent,
 } from '@hack/game-foosball';
 import {
+  createPoolGame,
+  type PoolGame,
+  type PoolMatchEvent,
+} from '@hack/game-pool';
+import {
   BAR_ITEM_CATALOG,
   FOOSBALL_GAME_ID,
+  POOL_GAME_ID,
+  type GameId,
   MATCH_WIN_REWARD_CENTS,
   MAX_BAR_PURCHASE_MESSAGES_PER_SECOND,
   MAX_INPUT_MESSAGES_PER_SECOND,
@@ -38,22 +45,46 @@ const DEFAULT_RECONNECT_GRACE_MS = RECONNECT_GRACE_SECONDS * 1000;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 1000;
 const DEFAULT_MAX_RATE_LIMIT_VIOLATIONS = 5;
 
-interface RoomRuntime {
+interface FoosballRoomRuntime {
+  gameId: typeof FOOSBALL_GAME_ID;
   game: ServerGameRuntime;
   tick: number;
   lastSnapshotAtMs: number;
 }
+
+interface PoolRoomRuntime {
+  gameId: typeof POOL_GAME_ID;
+  game: PoolServerGameRuntime;
+  tick: number;
+  lastSnapshotAtMs: number;
+}
+
+type RoomRuntime = FoosballRoomRuntime | PoolRoomRuntime;
 
 export type ServerGameRuntime = Pick<
   FoosballGame,
   'applyInput' | 'tick' | 'syncLobbyState' | 'consumeMatchEvents' | 'serializeSnapshot' | 'requestBallReset'
 >;
 
+export type PoolServerGameRuntime = Pick<
+  PoolGame,
+  | 'applyInput'
+  | 'tick'
+  | 'syncLobbyState'
+  | 'consumeMatchEvents'
+  | 'serializeSnapshot'
+  | 'requestShot'
+  | 'requestCueBallPlacement'
+>;
+
 export interface StartServerOptions {
   reconnectGraceMs?: number;
   rateLimitWindowMs?: number;
   maxRateLimitViolations?: number;
+  // Legacy override for foosball runtime used by integration tests.
   createGame?: () => ServerGameRuntime;
+  createFoosballGame?: () => ServerGameRuntime;
+  createPoolGame?: () => PoolServerGameRuntime;
 }
 
 const textDecoder = new TextDecoder();
@@ -133,7 +164,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
     });
   }
 
-  function sendRoomDirectory(session: Session, gameId: typeof FOOSBALL_GAME_ID): void {
+  function sendRoomDirectory(session: Session, gameId: GameId): void {
     const rooms = roomManager
       .getRooms()
       .filter((room) => room.gameId === gameId)
@@ -157,18 +188,35 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
     });
   }
 
+  function createRuntimeForRoom(gameId: GameId): RoomRuntime {
+    if (gameId === FOOSBALL_GAME_ID) {
+      return {
+        gameId,
+        game: options.createFoosballGame?.() ?? options.createGame?.() ?? createFoosballGame(),
+        tick: 0,
+        lastSnapshotAtMs: 0,
+      };
+    }
+    if (gameId === POOL_GAME_ID) {
+      return {
+        gameId,
+        game: options.createPoolGame?.() ?? createPoolGame(),
+        tick: 0,
+        lastSnapshotAtMs: 0,
+      };
+    }
+
+    const neverGameId: never = gameId;
+    throw new Error(`Unsupported game id "${String(neverGameId)}".`);
+  }
+
   function getRoomRuntime(room: Room): RoomRuntime {
     const existing = runtimesByRoomId.get(room.roomId);
-    if (existing !== undefined) {
+    if (existing !== undefined && existing.gameId === room.gameId) {
       return existing;
     }
 
-    const runtime: RoomRuntime = {
-      game: options.createGame?.() ?? createFoosballGame(),
-      tick: 0,
-      lastSnapshotAtMs: 0,
-    };
-
+    const runtime = createRuntimeForRoom(room.gameId);
     runtimesByRoomId.set(room.roomId, runtime);
     return runtime;
   }
@@ -185,6 +233,10 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
       payload: roomManager.toRoomStatePayload(room),
     };
 
+    broadcastToRoomParticipants(room, message);
+  }
+
+  function broadcastToRoomParticipants(room: Room, message: ServerMessage): void {
     for (const participantId of roomManager.getParticipantIds(room)) {
       const recipient = sessionManager.getByPlayerId(participantId);
       if (recipient !== undefined) {
@@ -207,7 +259,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
     broadcastRoomState(room);
   }
 
-  function broadcastMatchEvent(room: Room, event: FoosballMatchEvent): void {
+  function broadcastFoosballMatchEvent(room: Room, event: FoosballMatchEvent): void {
     const message: ServerMessage = {
       type: 'match_event',
       v: PROTOCOL_VERSION,
@@ -220,15 +272,32 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
       },
     };
 
-    for (const participantId of roomManager.getParticipantIds(room)) {
-      const recipient = sessionManager.getByPlayerId(participantId);
-      if (recipient !== undefined) {
-        send(recipient.socket, message);
-      }
-    }
+    broadcastToRoomParticipants(room, message);
   }
 
-  function broadcastSnapshot(room: Room, runtime: RoomRuntime, nowMs: number): void {
+  function broadcastPoolMatchEvent(room: Room, event: PoolMatchEvent): void {
+    const message: ServerMessage = {
+      type: 'pool_match_event',
+      v: PROTOCOL_VERSION,
+      ts: Date.now(),
+      payload: {
+        roomId: room.roomId,
+        event: event.event,
+        actingTeam: event.actingTeam,
+        winnerTeam: event.winnerTeam,
+        ballId: event.ballId,
+        reason: event.reason,
+      },
+    };
+
+    broadcastToRoomParticipants(room, message);
+  }
+
+  function broadcastFoosballSnapshot(
+    room: Room,
+    runtime: FoosballRoomRuntime,
+    nowMs: number,
+  ): void {
     const snapshot = runtime.game.serializeSnapshot();
 
     const message: ServerMessage = {
@@ -248,13 +317,31 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
       },
     };
 
-    for (const participantId of roomManager.getParticipantIds(room)) {
-      const recipient = sessionManager.getByPlayerId(participantId);
-      if (recipient !== undefined) {
-        send(recipient.socket, message);
-      }
-    }
+    broadcastToRoomParticipants(room, message);
+    runtime.lastSnapshotAtMs = nowMs;
+  }
 
+  function broadcastPoolSnapshot(room: Room, runtime: PoolRoomRuntime, nowMs: number): void {
+    const snapshot = runtime.game.serializeSnapshot();
+
+    const message: ServerMessage = {
+      type: 'pool_snapshot',
+      v: PROTOCOL_VERSION,
+      ts: nowMs,
+      payload: {
+        roomId: room.roomId,
+        serverTick: runtime.tick,
+        phase: snapshot.phase,
+        phaseEndsAtMs: snapshot.phaseEndsAtMs,
+        currentTurn: snapshot.currentTurn,
+        ballInHandTeam: snapshot.ballInHandTeam,
+        groups: snapshot.groups,
+        balls: snapshot.balls,
+        lastProcessedSeqByPlayer: snapshot.lastProcessedSeqByPlayer,
+      },
+    };
+
+    broadcastToRoomParticipants(room, message);
     runtime.lastSnapshotAtMs = nowMs;
   }
 
@@ -302,17 +389,10 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
     );
   }
 
-  function rewardMatchWinner(room: Room, event: FoosballMatchEvent): void {
-    if (event.event !== 'match_finished') {
-      return;
-    }
-
-    const winningTeam =
-      event.homeScore === event.awayScore ? null : event.homeScore > event.awayScore ? 'home' : 'away';
+  function rewardTeamWinner(room: Room, winningTeam: 'home' | 'away' | null): void {
     if (winningTeam === null) {
       return;
     }
-
     const [homePlayer, awayPlayer] = [...room.players.values()].slice(0, 2);
     const winnerPlayerId = winningTeam === 'home' ? homePlayer?.playerId : awayPlayer?.playerId;
     if (winnerPlayerId === undefined) {
@@ -326,6 +406,24 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
 
     winnerSession.cashCents += MATCH_WIN_REWARD_CENTS;
     sendPlayerVitals(winnerSession);
+  }
+
+  function rewardFoosballMatchWinner(room: Room, event: FoosballMatchEvent): void {
+    if (event.event !== 'match_finished') {
+      return;
+    }
+
+    const winningTeam =
+      event.homeScore === event.awayScore ? null : event.homeScore > event.awayScore ? 'home' : 'away';
+    rewardTeamWinner(room, winningTeam);
+  }
+
+  function rewardPoolMatchWinner(room: Room, event: PoolMatchEvent): void {
+    if (event.event !== 'match_finished') {
+      return;
+    }
+
+    rewardTeamWinner(room, event.winnerTeam);
   }
 
   function advanceVitalDecayForSession(session: Session, nowMs: number): boolean {
@@ -381,10 +479,6 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
     }
 
     for (const room of rooms) {
-      if (room.gameId !== FOOSBALL_GAME_ID) {
-        continue;
-      }
-
       const runtime = getRoomRuntime(room);
       synchronizeLobbyToGame(room, runtime, nowMs);
 
@@ -395,14 +489,27 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
       });
       runtime.tick += 1;
 
-      const events = runtime.game.consumeMatchEvents();
-      for (const event of events) {
-        rewardMatchWinner(room, event);
-        broadcastMatchEvent(room, event);
+      if (runtime.gameId === FOOSBALL_GAME_ID) {
+        const events = runtime.game.consumeMatchEvents();
+        for (const event of events) {
+          rewardFoosballMatchWinner(room, event);
+          broadcastFoosballMatchEvent(room, event);
+        }
+
+        if (nowMs - runtime.lastSnapshotAtMs >= SNAPSHOT_INTERVAL_MS) {
+          broadcastFoosballSnapshot(room, runtime, nowMs);
+        }
+        continue;
+      }
+
+      const poolEvents = runtime.game.consumeMatchEvents();
+      for (const event of poolEvents) {
+        rewardPoolMatchWinner(room, event);
+        broadcastPoolMatchEvent(room, event);
       }
 
       if (nowMs - runtime.lastSnapshotAtMs >= SNAPSHOT_INTERVAL_MS) {
-        broadcastSnapshot(room, runtime, nowMs);
+        broadcastPoolSnapshot(room, runtime, nowMs);
       }
     }
   }
@@ -491,7 +598,7 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
         }
 
         broadcastRoomStateById(result.value.roomId);
-        sendRoomDirectory(session, FOOSBALL_GAME_ID);
+        sendRoomDirectory(session, result.value.gameId);
         return;
       }
       case 'set_ready': {
@@ -515,8 +622,16 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
           sendError(session, 'room_not_found', `Room "${message.payload.roomId}" does not exist.`);
           return;
         }
+        if (room.gameId !== FOOSBALL_GAME_ID) {
+          sendError(session, 'unsupported_game', `Input is not supported for game "${room.gameId}".`);
+          return;
+        }
 
         const runtime = getRoomRuntime(room);
+        if (runtime.gameId !== FOOSBALL_GAME_ID) {
+          sendError(session, 'runtime_mismatch', 'Room runtime does not match foosball input.');
+          return;
+        }
         runtime.game.applyInput({
           playerId: session.playerId,
           seq: clamp(message.payload.seq, 0, Number.MAX_SAFE_INTEGER),
@@ -539,14 +654,100 @@ export function startServer(port = DEFAULT_PORT, options: StartServerOptions = {
           sendError(session, 'room_not_found', `Room "${message.payload.roomId}" does not exist.`);
           return;
         }
+        if (room.gameId !== FOOSBALL_GAME_ID) {
+          sendError(session, 'unsupported_game', `Ball reset is not supported for game "${room.gameId}".`);
+          return;
+        }
 
         const runtime = getRoomRuntime(room);
+        if (runtime.gameId !== FOOSBALL_GAME_ID) {
+          sendError(session, 'runtime_mismatch', 'Room runtime does not match foosball reset.');
+          return;
+        }
         const accepted = runtime.game.requestBallReset(session.playerId);
         if (!accepted) {
           sendError(
             session,
             'reset_ball_unavailable',
             'Ball reset is only available to active players during a running match.',
+          );
+        }
+        return;
+      }
+      case 'pool_shot': {
+        if (session.roomId !== message.payload.roomId) {
+          sendError(session, 'not_in_room', `Player is not in room "${message.payload.roomId}".`);
+          return;
+        }
+
+        const room = roomManager.getRoom(message.payload.roomId);
+        if (room === undefined) {
+          sendError(session, 'room_not_found', `Room "${message.payload.roomId}" does not exist.`);
+          return;
+        }
+        if (room.gameId !== POOL_GAME_ID) {
+          sendError(session, 'unsupported_game', `Pool shots are not supported for game "${room.gameId}".`);
+          return;
+        }
+
+        const runtime = getRoomRuntime(room);
+        if (runtime.gameId !== POOL_GAME_ID) {
+          sendError(session, 'runtime_mismatch', 'Room runtime does not match pool shot.');
+          return;
+        }
+
+        const accepted = runtime.game.requestShot(
+          session.playerId,
+          clamp(message.payload.seq, 0, Number.MAX_SAFE_INTEGER),
+          {
+            angle: message.payload.angle,
+            power: clamp(message.payload.power, 0, 1),
+          },
+        );
+        if (!accepted) {
+          sendError(
+            session,
+            'pool_shot_rejected',
+            'Pool shot was rejected for the current turn or game state.',
+          );
+        }
+        return;
+      }
+      case 'pool_place_cue_ball': {
+        if (session.roomId !== message.payload.roomId) {
+          sendError(session, 'not_in_room', `Player is not in room "${message.payload.roomId}".`);
+          return;
+        }
+
+        const room = roomManager.getRoom(message.payload.roomId);
+        if (room === undefined) {
+          sendError(session, 'room_not_found', `Room "${message.payload.roomId}" does not exist.`);
+          return;
+        }
+        if (room.gameId !== POOL_GAME_ID) {
+          sendError(
+            session,
+            'unsupported_game',
+            `Cue ball placement is not supported for game "${room.gameId}".`,
+          );
+          return;
+        }
+
+        const runtime = getRoomRuntime(room);
+        if (runtime.gameId !== POOL_GAME_ID) {
+          sendError(session, 'runtime_mismatch', 'Room runtime does not match pool cue placement.');
+          return;
+        }
+
+        const accepted = runtime.game.requestCueBallPlacement(session.playerId, {
+          x: message.payload.x,
+          z: message.payload.z,
+        });
+        if (!accepted) {
+          sendError(
+            session,
+            'pool_cue_ball_rejected',
+            'Cue ball placement was rejected for the current turn or position.',
           );
         }
         return;

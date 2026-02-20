@@ -3,6 +3,8 @@ import { parseServerMessage } from '@hack/protocol';
 import type {
   BarPurchaseResultPayload,
   MatchEventPayload,
+  PoolMatchEventPayload,
+  PoolSnapshotPayload,
   PlayerVitalsPayload,
   RoomDirectoryPayload,
   RoomStatePayload,
@@ -19,7 +21,9 @@ interface ServerMessageHandlers {
   setRoomDirectory: (value: RoomDirectoryPayload | null) => void;
   setLastError: (value: string | null) => void;
   setLastMatchEvent: (value: MatchEventPayload | null) => void;
+  setLastPoolMatchEvent: (value: PoolMatchEventPayload | null) => void;
   setLatestSnapshot: (value: SnapshotPayload | null) => void;
+  setLatestPoolSnapshot: (value: PoolSnapshotPayload | null) => void;
   setPlayerVitals: (value: PlayerVitalsPayload | null) => void;
   setLastBarPurchaseResult: (value: BarPurchaseResultPayload | null) => void;
 }
@@ -56,8 +60,14 @@ export function processServerMessage(rawText: string, handlers: ServerMessageHan
       case 'match_event':
         handlers.setLastMatchEvent(parsed.payload);
         return;
+      case 'pool_match_event':
+        handlers.setLastPoolMatchEvent(parsed.payload);
+        return;
       case 'snapshot':
         handlers.setLatestSnapshot(parsed.payload);
+        return;
+      case 'pool_snapshot':
+        handlers.setLatestPoolSnapshot(parsed.payload);
         return;
       case 'player_vitals':
         handlers.setPlayerVitals(parsed.payload);

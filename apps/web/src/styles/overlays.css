@@ -194,6 +194,10 @@
   gap: 0.45rem;
 }
 
+.foosball-room-overlay.compact .compact-actions.single {
+  grid-template-columns: 1fr;
+}
+
 .foosball-room-overlay.compact .btn {
   width: 100%;
 }

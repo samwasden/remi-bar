@@ -8,7 +8,9 @@ export const MAX_BAR_PURCHASE_MESSAGES_PER_SECOND = 8;
 export const MAX_SPECTATORS_PER_ROOM = 8;
 
 export const FOOSBALL_GAME_ID = 'foosball' as const;
-export type GameId = typeof FOOSBALL_GAME_ID;
+export const POOL_GAME_ID = 'pool' as const;
+export const GAME_IDS = [FOOSBALL_GAME_ID, POOL_GAME_ID] as const;
+export type GameId = (typeof GAME_IDS)[number];
 
 export const FOOSBALL_MVP_SCORE_TO_WIN = 5;
 

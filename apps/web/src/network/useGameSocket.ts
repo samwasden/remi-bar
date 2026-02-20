@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { PROTOCOL_VERSION, type ClientMessage } from '@hack/protocol';
-import { FOOSBALL_GAME_ID } from '@hack/shared';
+import { FOOSBALL_GAME_ID, type GameId } from '@hack/shared';
 
 import type {
   BarPurchaseResultPayload,
   ClientMessageType,
   MatchEventPayload,
   PayloadFor,
+  PoolMatchEventPayload,
+  PoolSnapshotPayload,
   PlayerVitalsPayload,
   RoomDirectoryPayload,
   RoomStatePayload,
@@ -35,6 +37,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const [roomDirectory, setRoomDirectory] = useState<RoomDirectoryPayload | null>(null);
   const [latestSnapshot, setLatestSnapshot] = useState<SnapshotPayload | null>(null);
   const [lastMatchEvent, setLastMatchEvent] = useState<MatchEventPayload | null>(null);
+  const [latestPoolSnapshot, setLatestPoolSnapshot] = useState<PoolSnapshotPayload | null>(null);
+  const [lastPoolMatchEvent, setLastPoolMatchEvent] = useState<PoolMatchEventPayload | null>(null);
   const [playerVitals, setPlayerVitals] = useState<PlayerVitalsPayload | null>(null);
   const [lastBarPurchaseResult, setLastBarPurchaseResult] = useState<BarPurchaseResultPayload | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -60,18 +64,18 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   );
 
   const sendHello = useCallback(
-    (nickname: string) => {
-      sendClientMessage('hello', { nickname, preferredGameId: FOOSBALL_GAME_ID });
+    (nickname: string, preferredGameId: GameId = FOOSBALL_GAME_ID) => {
+      sendClientMessage('hello', { nickname, preferredGameId });
     },
     [sendClientMessage],
   );
 
-  const createRoom = useCallback(() => {
-    sendClientMessage('create_room', { gameId: FOOSBALL_GAME_ID });
+  const createRoom = useCallback((gameId: GameId = FOOSBALL_GAME_ID) => {
+    sendClientMessage('create_room', { gameId });
   }, [sendClientMessage]);
 
-  const requestRoomDirectory = useCallback(() => {
-    sendClientMessage('list_rooms', { gameId: FOOSBALL_GAME_ID });
+  const requestRoomDirectory = useCallback((gameId: GameId) => {
+    sendClientMessage('list_rooms', { gameId });
   }, [sendClientMessage]);
 
   const joinRoom = useCallback(
@@ -87,6 +91,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
       setRoomState(null);
       setLatestSnapshot(null);
       setLastMatchEvent(null);
+      setLatestPoolSnapshot(null);
+      setLastPoolMatchEvent(null);
       setLastBarPurchaseResult(null);
     },
     [sendClientMessage],
@@ -109,6 +115,20 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
   const sendPlayerInput = useCallback(
     (payload: PayloadFor<'player_input'>) => {
       sendClientMessage('player_input', payload);
+    },
+    [sendClientMessage],
+  );
+
+  const sendPoolShot = useCallback(
+    (payload: PayloadFor<'pool_shot'>) => {
+      sendClientMessage('pool_shot', payload);
+    },
+    [sendClientMessage],
+  );
+
+  const sendPoolCueBallPlacement = useCallback(
+    (payload: PayloadFor<'pool_place_cue_ball'>) => {
+      sendClientMessage('pool_place_cue_ball', payload);
     },
     [sendClientMessage],
   );
@@ -153,6 +173,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
       setRoomDirectory(null);
       setLatestSnapshot(null);
       setLastMatchEvent(null);
+      setLatestPoolSnapshot(null);
+      setLastPoolMatchEvent(null);
       setPlayerVitals(null);
       setLastBarPurchaseResult(null);
     });
@@ -179,7 +201,9 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
           setRoomDirectory,
           setLastError,
           setLastMatchEvent,
+          setLastPoolMatchEvent,
           setLatestSnapshot,
+          setLatestPoolSnapshot,
           setPlayerVitals,
           setLastBarPurchaseResult,
         });
@@ -222,6 +246,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     roomDirectory,
     latestSnapshot,
     lastMatchEvent,
+    latestPoolSnapshot,
+    lastPoolMatchEvent,
     playerVitals,
     lastBarPurchaseResult,
     latencyMs,
@@ -234,6 +260,8 @@ export function useGameSocket(options: UseGameSocketOptions): UseGameSocketResul
     setReady,
     resetBall,
     sendPlayerInput,
+    sendPoolShot,
+    sendPoolCueBallPlacement,
     sendBarPurchase,
   };
 }

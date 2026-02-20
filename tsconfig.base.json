@@ -8,7 +8,8 @@
       "@hack/shared": ["packages/shared/src/index.ts"],
       "@hack/protocol": ["packages/protocol/src/index.ts"],
       "@hack/game-core": ["packages/game-core/src/index.ts"],
-      "@hack/game-foosball": ["packages/game-foosball/src/index.ts"]
+      "@hack/game-foosball": ["packages/game-foosball/src/index.ts"],
+      "@hack/game-pool": ["packages/game-pool/src/index.ts"]
     },
     "strict": true,
     "noUncheckedIndexedAccess": true,

@@ -5,6 +5,7 @@ import {
   BAR_ITEM_CATALOG,
   FOOSBALL_GAME_ID,
   MATCH_WIN_REWARD_CENTS,
+  POOL_GAME_ID,
   STARTING_CASH_CENTS,
   STARTING_VITAL_SEGMENTS,
   VITAL_SEGMENTS_PER_BAR,
@@ -12,7 +13,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, type RawData, type WebSocketServer } from 'ws';
 
-import { startServer, type ServerGameRuntime } from './index';
+import { startServer, type PoolServerGameRuntime, type ServerGameRuntime } from './index';
 
 interface TestClient {
   socket: WebSocket;
@@ -183,6 +184,219 @@ class ScriptedMatchGame implements ServerGameRuntime {
       rods: [...SCRIPTED_RODS],
       lastProcessedSeqByPlayer: { ...this.lastProcessedSeqByPlayer },
     };
+  }
+}
+
+class ScriptedPoolGame implements PoolServerGameRuntime {
+  private phase: ReturnType<PoolServerGameRuntime['serializeSnapshot']>['phase'] = 'waiting';
+  private phaseEndsAtMs: number | null = null;
+  private currentTurn: 'home' | 'away' = 'home';
+  private ballInHandTeam: 'home' | 'away' | null = 'home';
+  private groups: ReturnType<PoolServerGameRuntime['serializeSnapshot']>['groups'] = {
+    home: null,
+    away: null,
+  };
+  private balls: ReturnType<PoolServerGameRuntime['serializeSnapshot']>['balls'] = [
+    {
+      ballId: 'cue',
+      kind: 'cue',
+      number: null,
+      x: 0,
+      z: 0.5,
+      vx: 0,
+      vz: 0,
+      pocketed: false,
+    },
+    {
+      ballId: 'ball-8',
+      kind: 'eight',
+      number: 8,
+      x: 0,
+      z: -0.35,
+      vx: 0,
+      vz: 0,
+      pocketed: false,
+    },
+  ];
+  private homePlayerId: string | null = null;
+  private awayPlayerId: string | null = null;
+  private lastProcessedSeqByPlayer: Record<string, number> = {};
+  private pendingEvents: ReturnType<PoolServerGameRuntime['consumeMatchEvents']> = [];
+  private liveTicks = 0;
+
+  applyInput(input: Parameters<PoolServerGameRuntime['applyInput']>[0]): void {
+    this.lastProcessedSeqByPlayer[input.playerId] = input.seq;
+  }
+
+  syncLobbyState(
+    homePlayerId: string | null,
+    awayPlayerId: string | null,
+    readyByPlayerId: Record<string, boolean>,
+    nowMs: number,
+  ): void {
+    this.homePlayerId = homePlayerId;
+    this.awayPlayerId = awayPlayerId;
+
+    const bothReady =
+      homePlayerId !== null &&
+      awayPlayerId !== null &&
+      readyByPlayerId[homePlayerId] === true &&
+      readyByPlayerId[awayPlayerId] === true;
+
+    if (!bothReady) {
+      this.phase = 'waiting';
+      this.phaseEndsAtMs = null;
+      this.currentTurn = 'home';
+      this.ballInHandTeam = 'home';
+      this.groups = { home: null, away: null };
+      this.balls = this.balls.map((ball, index) =>
+        index === 0
+          ? { ...ball, x: 0, z: 0.5, vx: 0, vz: 0, pocketed: false }
+          : { ...ball, x: 0, z: -0.35, vx: 0, vz: 0, pocketed: false },
+      );
+      this.pendingEvents = [];
+      this.liveTicks = 0;
+      return;
+    }
+
+    if (this.phase === 'waiting') {
+      this.phase = 'countdown';
+      this.phaseEndsAtMs = nowMs + 250;
+      this.currentTurn = 'home';
+      this.ballInHandTeam = 'home';
+      this.pendingEvents.push({
+        event: 'rack_reset',
+        actingTeam: 'home',
+        winnerTeam: null,
+        ballId: null,
+        reason: null,
+      });
+    }
+  }
+
+  requestShot(
+    playerId: string,
+    seq: number,
+    request: Parameters<PoolServerGameRuntime['requestShot']>[2],
+  ): boolean {
+    if (this.phase !== 'countdown') {
+      return false;
+    }
+
+    const team = this.teamForPlayer(playerId);
+    if (team === null || team !== this.currentTurn) {
+      return false;
+    }
+
+    const cue = this.balls.find((ball) => ball.ballId === 'cue');
+    if (cue === undefined || cue.pocketed) {
+      return false;
+    }
+
+    const speed = 1 + request.power;
+    cue.vx = Math.cos(request.angle) * speed;
+    cue.vz = Math.sin(request.angle) * speed;
+
+    this.lastProcessedSeqByPlayer[playerId] = seq;
+    this.phase = 'live';
+    this.phaseEndsAtMs = null;
+    this.ballInHandTeam = null;
+    this.liveTicks = 0;
+    this.pendingEvents.push({
+      event: 'shot_started',
+      actingTeam: team,
+      winnerTeam: null,
+      ballId: null,
+      reason: null,
+    });
+    return true;
+  }
+
+  requestCueBallPlacement(
+    playerId: string,
+    request: Parameters<PoolServerGameRuntime['requestCueBallPlacement']>[1],
+  ): boolean {
+    if (this.phase !== 'countdown') {
+      return false;
+    }
+
+    const team = this.teamForPlayer(playerId);
+    if (team === null || this.ballInHandTeam !== team) {
+      return false;
+    }
+
+    const cue = this.balls.find((ball) => ball.ballId === 'cue');
+    if (cue === undefined) {
+      return false;
+    }
+    cue.x = request.x;
+    cue.z = request.z;
+    cue.vx = 0;
+    cue.vz = 0;
+    cue.pocketed = false;
+    return true;
+  }
+
+  tick(ctx: Parameters<PoolServerGameRuntime['tick']>[0]): void {
+    if (this.phase === 'countdown' && this.phaseEndsAtMs !== null && ctx.nowMs >= this.phaseEndsAtMs) {
+      this.phaseEndsAtMs = null;
+    }
+
+    if (this.phase !== 'live') {
+      return;
+    }
+
+    const cue = this.balls.find((ball) => ball.ballId === 'cue');
+    if (cue !== undefined && !cue.pocketed) {
+      cue.x += cue.vx * (ctx.deltaMs / 1000);
+      cue.z += cue.vz * (ctx.deltaMs / 1000);
+      cue.vx *= 0.88;
+      cue.vz *= 0.88;
+    }
+
+    this.liveTicks += 1;
+    if (this.liveTicks < 2) {
+      return;
+    }
+
+    this.phase = 'finished';
+    this.phaseEndsAtMs = null;
+    this.pendingEvents.push({
+      event: 'match_finished',
+      actingTeam: this.currentTurn,
+      winnerTeam: this.currentTurn,
+      ballId: null,
+      reason: 'scripted_win',
+    });
+    this.liveTicks = 0;
+  }
+
+  consumeMatchEvents(): ReturnType<PoolServerGameRuntime['consumeMatchEvents']> {
+    const events = [...this.pendingEvents];
+    this.pendingEvents = [];
+    return events;
+  }
+
+  serializeSnapshot(): ReturnType<PoolServerGameRuntime['serializeSnapshot']> {
+    return {
+      phase: this.phase,
+      phaseEndsAtMs: this.phaseEndsAtMs,
+      currentTurn: this.currentTurn,
+      ballInHandTeam: this.ballInHandTeam,
+      groups: { ...this.groups },
+      balls: this.balls.map((ball) => ({ ...ball })),
+      lastProcessedSeqByPlayer: { ...this.lastProcessedSeqByPlayer },
+    };
+  }
+
+  private teamForPlayer(playerId: string): 'home' | 'away' | null {
+    if (playerId === this.homePlayerId) {
+      return 'home';
+    }
+    if (playerId === this.awayPlayerId) {
+      return 'away';
+    }
+    return null;
   }
 }
 
@@ -660,6 +874,152 @@ describe('server websocket integration', () => {
     expect(openRoom).toBeDefined();
     expect(openRoom?.players).toBe(1);
     expect(openRoom?.hasOpenSeat).toBe(true);
+  });
+
+  it('creates and lists pool rooms separately from foosball', async () => {
+    const url = startTestServer();
+    const owner = await createClient(url);
+    const requester = await createClient(url);
+
+    sendMessage(owner, 'hello', {
+      nickname: 'PoolOwner',
+      preferredGameId: POOL_GAME_ID,
+    });
+    sendMessage(requester, 'hello', {
+      nickname: 'PoolRequester',
+      preferredGameId: FOOSBALL_GAME_ID,
+    });
+
+    await waitForMessage(owner, 'hello_ack');
+    await waitForMessage(requester, 'hello_ack');
+
+    sendMessage(owner, 'create_room', {
+      gameId: POOL_GAME_ID,
+    });
+
+    const poolRoom = await waitForMessage(owner, 'room_state', {
+      predicate: (message) => message.payload.gameId === POOL_GAME_ID && message.payload.players.length === 1,
+    });
+
+    const poolRoomId = poolRoom.payload.roomId;
+    sendMessage(requester, 'list_rooms', {
+      gameId: POOL_GAME_ID,
+    });
+    const poolDirectory = await waitForMessage(requester, 'room_directory', {
+      predicate: (message) => message.payload.gameId === POOL_GAME_ID,
+    });
+    expect(poolDirectory.payload.rooms.some((room) => room.roomId === poolRoomId)).toBe(true);
+
+    sendMessage(requester, 'list_rooms', {
+      gameId: FOOSBALL_GAME_ID,
+    });
+    const foosballDirectory = await waitForMessage(requester, 'room_directory', {
+      predicate: (message) => message.payload.gameId === FOOSBALL_GAME_ID,
+    });
+    expect(foosballDirectory.payload.rooms.some((room) => room.roomId === poolRoomId)).toBe(false);
+  });
+
+  it('processes pool shots and rewards the scripted winner', async () => {
+    const url = startTestServer({
+      createPoolGame: () => new ScriptedPoolGame(),
+    });
+    const home = await createClient(url);
+    const away = await createClient(url);
+
+    sendMessage(home, 'hello', {
+      nickname: 'PoolHome',
+      preferredGameId: POOL_GAME_ID,
+    });
+    sendMessage(away, 'hello', {
+      nickname: 'PoolAway',
+      preferredGameId: POOL_GAME_ID,
+    });
+
+    const homeAck = await waitForMessage(home, 'hello_ack');
+    await waitForMessage(away, 'hello_ack');
+
+    sendMessage(home, 'create_room', {
+      gameId: POOL_GAME_ID,
+    });
+    const created = await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.gameId === POOL_GAME_ID && message.payload.players.length === 1,
+    });
+    const roomId = created.payload.roomId;
+
+    sendMessage(away, 'join_room', {
+      roomId,
+      nickname: 'PoolAway',
+    });
+    await waitForMessage(home, 'room_state', {
+      predicate: (message) => message.payload.roomId === roomId && message.payload.players.length === 2,
+    });
+
+    sendMessage(home, 'set_ready', {
+      roomId,
+      ready: true,
+    });
+    sendMessage(away, 'set_ready', {
+      roomId,
+      ready: true,
+    });
+
+    await waitForMessage(home, 'pool_snapshot', {
+      predicate: (message) => message.payload.roomId === roomId && message.payload.phase === 'countdown',
+      timeoutMs: 8_000,
+    });
+
+    const fromHomeShot = home.messages.length;
+    const fromAwayShot = away.messages.length;
+
+    sendMessage(home, 'pool_place_cue_ball', {
+      roomId,
+      x: 0.02,
+      z: 0.5,
+    });
+    sendMessage(home, 'pool_shot', {
+      roomId,
+      seq: 1,
+      angle: -Math.PI * 0.5,
+      power: 0.75,
+    });
+
+    await waitForMessage(home, 'pool_match_event', {
+      fromIndex: fromHomeShot,
+      predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'shot_started',
+    });
+    await waitForMessage(away, 'pool_match_event', {
+      fromIndex: fromAwayShot,
+      predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'shot_started',
+    });
+
+    const homeFinished = await waitForMessage(home, 'pool_match_event', {
+      fromIndex: fromHomeShot,
+      predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'match_finished',
+      timeoutMs: 8_000,
+    });
+    const awayFinished = await waitForMessage(away, 'pool_match_event', {
+      fromIndex: fromAwayShot,
+      predicate: (message) => message.payload.roomId === roomId && message.payload.event === 'match_finished',
+      timeoutMs: 8_000,
+    });
+
+    expect(homeFinished.payload.winnerTeam).toBe('home');
+    expect(awayFinished.payload.winnerTeam).toBe('home');
+
+    const rewardVitals = await waitForMessage(home, 'player_vitals', {
+      fromIndex: fromHomeShot,
+      predicate: (message) => message.payload.cashCents === STARTING_CASH_CENTS + MATCH_WIN_REWARD_CENTS,
+    });
+    expect(rewardVitals.payload.cashCents).toBe(STARTING_CASH_CENTS + MATCH_WIN_REWARD_CENTS);
+
+    const awayRewarded = away.messages
+      .slice(fromAwayShot)
+      .some(
+        (message): message is Extract<ServerMessage, { type: 'player_vitals' }> =>
+          message.type === 'player_vitals' && message.payload.cashCents > STARTING_CASH_CENTS,
+      );
+    expect(awayRewarded).toBe(false);
+    expect(homeAck.payload.playerId.length).toBeGreaterThan(0);
   });
 
   it('removes the player who sends leave_room', async () => {

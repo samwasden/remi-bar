@@ -15,6 +15,7 @@
   "dependencies": {
     "@hack/game-core": "workspace:*",
     "@hack/game-foosball": "workspace:*",
+    "@hack/game-pool": "workspace:*",
     "@hack/protocol": "workspace:*",
     "@hack/shared": "workspace:*",
     "ws": "^8.18.1"

@@ -13,6 +13,10 @@ import {
   FOOSBALL_ZONE_RADIUS,
   MATCH_CAMERA_POSITION,
   MATCH_LOOK_TARGET,
+  POOL_MATCH_CAMERA_POSITION,
+  POOL_MATCH_LOOK_TARGET,
+  POOL_ZONE_CENTER,
+  POOL_ZONE_RADIUS,
   PLAYER_HEIGHT,
   PLAYER_RADIUS,
   PLAYER_SPEED,
@@ -32,12 +36,15 @@ import { clamp } from './utils';
 export function PlayerController(props: {
   onPlayerMove: (position: Position2D) => void;
   onNearFoosballChange: (near: boolean) => void;
+  onNearPoolChange: (near: boolean) => void;
   onNearBarChange: (near: boolean) => void;
-  matchCameraActive: boolean;
+  cameraMode: 'explore' | 'foosball' | 'pool';
+  gameModeActive: boolean;
 }) {
   const bodyRef = useRef<RapierRigidBody>(null);
   const movement = useMovementState();
   const nearFoosballRef = useRef(false);
+  const nearPoolRef = useRef(false);
   const nearBarRef = useRef(false);
   const cameraGoal = useMemo(() => new Vector3(), []);
   const lookTarget = useMemo(() => new Vector3(), []);
@@ -62,7 +69,7 @@ export function PlayerController(props: {
 
     const currentX = playerPosition.current.x;
     const currentZ = playerPosition.current.z;
-    const canMove = !props.matchCameraActive;
+    const canMove = !props.gameModeActive;
     const directionX = canMove ? Number(movement.current.right) - Number(movement.current.left) : 0;
     const directionZ = canMove ? Number(movement.current.back) - Number(movement.current.forward) : 0;
     const length = Math.hypot(directionX, directionZ);
@@ -81,7 +88,7 @@ export function PlayerController(props: {
     playerPosition.current = { x: nextX, z: nextZ };
     body.setNextKinematicTranslation({ x: nextX, y: PLAYER_Y, z: nextZ });
 
-    const nearFoosball = props.matchCameraActive
+    const nearFoosball = props.cameraMode === 'foosball'
       ? true
       : Math.hypot(nextX - FOOSBALL_ZONE_CENTER.x, nextZ - FOOSBALL_ZONE_CENTER.z) <= FOOSBALL_ZONE_RADIUS;
     if (nearFoosballRef.current !== nearFoosball) {
@@ -89,7 +96,17 @@ export function PlayerController(props: {
       props.onNearFoosballChange(nearFoosball);
     }
 
-    const nearBar = !props.matchCameraActive
+    const nearPool = props.cameraMode === 'pool'
+      ? true
+      : !props.gameModeActive
+      ? Math.hypot(nextX - POOL_ZONE_CENTER.x, nextZ - POOL_ZONE_CENTER.z) <= POOL_ZONE_RADIUS
+      : false;
+    if (nearPoolRef.current !== nearPool) {
+      nearPoolRef.current = nearPool;
+      props.onNearPoolChange(nearPool);
+    }
+
+    const nearBar = !props.gameModeActive
       ? Math.hypot(nextX - BAR_ZONE_CENTER.x, nextZ - BAR_ZONE_CENTER.z) <= BAR_ZONE_RADIUS
       : false;
     if (nearBarRef.current !== nearBar) {
@@ -100,9 +117,16 @@ export function PlayerController(props: {
     props.onPlayerMove({ x: nextX, z: nextZ });
     updateBarMusicVolume(Math.hypot(nextX - BARTENDER_POSITION.x, nextZ - BARTENDER_POSITION.z));
 
-    if (props.matchCameraActive) {
+    if (props.cameraMode === 'foosball') {
       cameraGoal.set(MATCH_CAMERA_POSITION.x, MATCH_CAMERA_POSITION.y, MATCH_CAMERA_POSITION.z);
       lookGoal.set(MATCH_LOOK_TARGET.x, MATCH_LOOK_TARGET.y, MATCH_LOOK_TARGET.z);
+    } else if (props.cameraMode === 'pool') {
+      cameraGoal.set(
+        POOL_MATCH_CAMERA_POSITION.x,
+        POOL_MATCH_CAMERA_POSITION.y,
+        POOL_MATCH_CAMERA_POSITION.z,
+      );
+      lookGoal.set(POOL_MATCH_LOOK_TARGET.x, POOL_MATCH_LOOK_TARGET.y, POOL_MATCH_LOOK_TARGET.z);
     } else {
       cameraGoal.set(nextX, CAMERA_HEIGHT, nextZ + CAMERA_DISTANCE);
       lookGoal.set(nextX, 0.85, nextZ);
@@ -144,7 +168,7 @@ export function PlayerController(props: {
       enabledRotations={[false, false, false]}
     >
       <CapsuleCollider args={[PLAYER_HEIGHT * 0.5, PLAYER_RADIUS]} />
-      {!props.matchCameraActive ? (
+      {!props.gameModeActive ? (
         <group ref={playerVisualRef}>
           <mesh castShadow>
             <capsuleGeometry args={[PLAYER_RADIUS, PLAYER_HEIGHT, 10, 18]} />

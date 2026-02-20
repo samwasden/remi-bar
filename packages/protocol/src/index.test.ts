@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { POOL_GAME_ID } from '@hack/shared';
 
 import { PROTOCOL_VERSION, parseClientMessage, parseServerMessage } from './index';
 
@@ -43,6 +44,25 @@ describe('parseClientMessage', () => {
     }
 
     expect(parsed.payload.reconnectToken).toBe('reconnect-abc');
+  });
+
+  it('accepts pool as preferred game id in hello', () => {
+    const parsed = parseClientMessage({
+      type: 'hello',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        nickname: 'sam',
+        preferredGameId: POOL_GAME_ID,
+      },
+    });
+
+    expect(parsed.type).toBe('hello');
+    if (parsed.type !== 'hello') {
+      return;
+    }
+
+    expect(parsed.payload.preferredGameId).toBe(POOL_GAME_ID);
   });
 
   it('applies default foosball game for create_room when omitted', () => {
@@ -121,6 +141,49 @@ describe('parseClientMessage', () => {
     }
 
     expect(parsed.payload.roomId).toBe('123456');
+  });
+
+  it('parses a valid pool_shot message', () => {
+    const parsed = parseClientMessage({
+      type: 'pool_shot',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        roomId: '123456',
+        seq: 9,
+        angle: Math.PI * 0.25,
+        power: 0.8,
+      },
+    });
+
+    expect(parsed.type).toBe('pool_shot');
+    if (parsed.type !== 'pool_shot') {
+      return;
+    }
+
+    expect(parsed.payload.roomId).toBe('123456');
+    expect(parsed.payload.power).toBe(0.8);
+  });
+
+  it('parses a valid pool_place_cue_ball message', () => {
+    const parsed = parseClientMessage({
+      type: 'pool_place_cue_ball',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        roomId: '123456',
+        x: 0.14,
+        z: 0.44,
+      },
+    });
+
+    expect(parsed.type).toBe('pool_place_cue_ball');
+    if (parsed.type !== 'pool_place_cue_ball') {
+      return;
+    }
+
+    expect(parsed.payload.x).toBeCloseTo(0.14);
+    expect(parsed.payload.z).toBeCloseTo(0.44);
   });
 
   it('parses a valid bar_purchase message', () => {
@@ -209,6 +272,27 @@ describe('parseServerMessage', () => {
 
     expect(parsed.payload.rooms).toHaveLength(1);
     expect(parsed.payload.rooms[0]?.roomId).toBe('123456');
+  });
+
+  it('parses room_state with pool game id', () => {
+    const parsed = parseServerMessage({
+      type: 'room_state',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        roomId: '654321',
+        gameId: POOL_GAME_ID,
+        players: [],
+        spectators: 0,
+      },
+    });
+
+    expect(parsed.type).toBe('room_state');
+    if (parsed.type !== 'room_state') {
+      return;
+    }
+
+    expect(parsed.payload.gameId).toBe(POOL_GAME_ID);
   });
 
   it('parses hello_ack with reconnect metadata', () => {
@@ -309,6 +393,72 @@ describe('parseServerMessage', () => {
         },
       }),
     ).toThrowError();
+  });
+
+  it('parses a valid pool_snapshot message', () => {
+    const parsed = parseServerMessage({
+      type: 'pool_snapshot',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        roomId: '123456',
+        serverTick: 12,
+        phase: 'countdown',
+        phaseEndsAtMs: null,
+        currentTurn: 'home',
+        ballInHandTeam: 'home',
+        groups: {
+          home: null,
+          away: null,
+        },
+        balls: [
+          {
+            ballId: 'cue',
+            kind: 'cue',
+            number: null,
+            x: 0.1,
+            z: 0.4,
+            vx: 0,
+            vz: 0,
+            pocketed: false,
+          },
+        ],
+        lastProcessedSeqByPlayer: {
+          'player-a': 4,
+        },
+      },
+    });
+
+    expect(parsed.type).toBe('pool_snapshot');
+    if (parsed.type !== 'pool_snapshot') {
+      return;
+    }
+
+    expect(parsed.payload.currentTurn).toBe('home');
+    expect(parsed.payload.balls).toHaveLength(1);
+  });
+
+  it('parses a valid pool_match_event message', () => {
+    const parsed = parseServerMessage({
+      type: 'pool_match_event',
+      v: PROTOCOL_VERSION,
+      ts: 1000,
+      payload: {
+        roomId: '123456',
+        event: 'match_finished',
+        actingTeam: 'home',
+        winnerTeam: 'home',
+        ballId: 'ball-8',
+        reason: 'eight_ball_pocketed',
+      },
+    });
+
+    expect(parsed.type).toBe('pool_match_event');
+    if (parsed.type !== 'pool_match_event') {
+      return;
+    }
+
+    expect(parsed.payload.winnerTeam).toBe('home');
   });
 
   it('parses a valid player_vitals message', () => {

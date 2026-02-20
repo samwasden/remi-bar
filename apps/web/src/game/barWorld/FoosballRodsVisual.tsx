@@ -15,10 +15,27 @@ import {
   ROD_RADIUS,
   ROD_Y_OFFSET,
 } from './constants';
-import type { SnapshotPayload, Team } from './types';
+import type { Team } from './types';
 import { simToWorldX, simToWorldZ } from './utils';
 
-export function FoosballRodsVisual(props: { snapshot: SnapshotPayload; localTeam: Team | null }) {
+type FoosballRodsAndBallSnapshot = {
+  rods: Array<{
+    rodId: string;
+    team: 'home' | 'away';
+    z: number;
+    slide: number;
+    spin: number;
+  }>;
+  ball: {
+    x: number;
+    z: number;
+  };
+};
+
+export function FoosballRodsVisual(props: {
+  snapshot: FoosballRodsAndBallSnapshot;
+  localTeam: Team | null;
+}) {
   return (
     <>
       {props.snapshot.rods.map((rod) => {

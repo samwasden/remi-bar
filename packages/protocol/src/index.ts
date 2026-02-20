@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { BAR_ITEM_IDS, FOOSBALL_GAME_ID, VITAL_SEGMENTS_PER_BAR } from '@hack/shared';
+import {
+  BAR_ITEM_IDS,
+  FOOSBALL_GAME_ID,
+  GAME_IDS,
+  VITAL_SEGMENTS_PER_BAR,
+} from '@hack/shared';
 
 export const PROTOCOL_VERSION = 1 as const;
 const teamSchema = z.enum(['home', 'away']);
@@ -10,7 +15,9 @@ const playerIdSchema = z.string().min(1).max(64);
 const rodIdSchema = z.string().min(1).max(64);
 const reconnectTokenSchema = z.string().min(1).max(128);
 const barItemIdSchema = z.enum(BAR_ITEM_IDS);
+const gameIdSchema = z.enum(GAME_IDS);
 const vitalValueSchema = z.number().int().min(0).max(VITAL_SEGMENTS_PER_BAR);
+const phaseSchema = z.enum(['waiting', 'countdown', 'live', 'goal_pause', 'finished']);
 const vitalsSchema = z.object({
   beer: vitalValueSchema,
   caffeine: vitalValueSchema,
@@ -33,7 +40,7 @@ export const helloMessageSchema = message(
   'hello',
   z.object({
     nickname: playerNameSchema,
-    preferredGameId: z.literal(FOOSBALL_GAME_ID).default(FOOSBALL_GAME_ID),
+    preferredGameId: gameIdSchema.default(FOOSBALL_GAME_ID),
     reconnectToken: reconnectTokenSchema.optional(),
   }),
 );
@@ -48,14 +55,14 @@ export const pingMessageSchema = message(
 export const createRoomMessageSchema = message(
   'create_room',
   z.object({
-    gameId: z.literal(FOOSBALL_GAME_ID).default(FOOSBALL_GAME_ID),
+    gameId: gameIdSchema.default(FOOSBALL_GAME_ID),
   }),
 );
 
 export const listRoomsMessageSchema = message(
   'list_rooms',
   z.object({
-    gameId: z.literal(FOOSBALL_GAME_ID).default(FOOSBALL_GAME_ID),
+    gameId: gameIdSchema.default(FOOSBALL_GAME_ID),
   }),
 );
 
@@ -100,6 +107,25 @@ export const resetBallMessageSchema = message(
   }),
 );
 
+export const poolShotMessageSchema = message(
+  'pool_shot',
+  z.object({
+    roomId: roomIdSchema,
+    seq: z.number().int().nonnegative(),
+    angle: z.number(),
+    power: z.number().min(0).max(1),
+  }),
+);
+
+export const poolPlaceCueBallMessageSchema = message(
+  'pool_place_cue_ball',
+  z.object({
+    roomId: roomIdSchema,
+    x: z.number(),
+    z: z.number(),
+  }),
+);
+
 export const barPurchaseMessageSchema = message(
   'bar_purchase',
   z.object({
@@ -117,6 +143,8 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
   setReadyMessageSchema,
   playerInputMessageSchema,
   resetBallMessageSchema,
+  poolShotMessageSchema,
+  poolPlaceCueBallMessageSchema,
   barPurchaseMessageSchema,
 ]);
 
@@ -141,7 +169,7 @@ export const roomStateMessageSchema = message(
   'room_state',
   z.object({
     roomId: roomIdSchema,
-    gameId: z.literal(FOOSBALL_GAME_ID),
+    gameId: gameIdSchema,
     players: z.array(
       z.object({
         playerId: playerIdSchema,
@@ -157,7 +185,7 @@ export const roomStateMessageSchema = message(
 export const roomDirectoryMessageSchema = message(
   'room_directory',
   z.object({
-    gameId: z.literal(FOOSBALL_GAME_ID),
+    gameId: gameIdSchema,
     rooms: z.array(
       z.object({
         roomId: roomIdSchema,
@@ -179,12 +207,31 @@ export const matchEventMessageSchema = message(
   }),
 );
 
+export const poolMatchEventMessageSchema = message(
+  'pool_match_event',
+  z.object({
+    roomId: roomIdSchema,
+    event: z.enum([
+      'rack_reset',
+      'shot_started',
+      'ball_pocketed',
+      'foul',
+      'turn_changed',
+      'match_finished',
+    ]),
+    actingTeam: teamSchema.nullable(),
+    winnerTeam: teamSchema.nullable(),
+    ballId: z.string().nullable(),
+    reason: z.string().nullable(),
+  }),
+);
+
 export const snapshotMessageSchema = message(
   'snapshot',
   z.object({
     roomId: roomIdSchema,
     serverTick: z.number().int().nonnegative(),
-    phase: z.enum(['waiting', 'countdown', 'live', 'goal_pause', 'finished']),
+    phase: phaseSchema,
     phaseEndsAtMs: z.number().int().nonnegative().nullable(),
     homeScore: z.number().int().nonnegative(),
     awayScore: z.number().int().nonnegative(),
@@ -201,6 +248,35 @@ export const snapshotMessageSchema = message(
         z: z.number(),
         slide: z.number(),
         spin: z.number(),
+      }),
+    ),
+    lastProcessedSeqByPlayer: z.record(playerIdSchema, z.number().int().nonnegative()),
+  }),
+);
+
+export const poolSnapshotMessageSchema = message(
+  'pool_snapshot',
+  z.object({
+    roomId: roomIdSchema,
+    serverTick: z.number().int().nonnegative(),
+    phase: phaseSchema,
+    phaseEndsAtMs: z.number().int().nonnegative().nullable(),
+    currentTurn: teamSchema,
+    ballInHandTeam: teamSchema.nullable(),
+    groups: z.object({
+      home: z.enum(['solids', 'stripes']).nullable(),
+      away: z.enum(['solids', 'stripes']).nullable(),
+    }),
+    balls: z.array(
+      z.object({
+        ballId: z.string().min(1).max(32),
+        kind: z.enum(['cue', 'solid', 'stripe', 'eight']),
+        number: z.number().int().min(0).max(15).nullable(),
+        x: z.number(),
+        z: z.number(),
+        vx: z.number(),
+        vz: z.number(),
+        pocketed: z.boolean(),
       }),
     ),
     lastProcessedSeqByPlayer: z.record(playerIdSchema, z.number().int().nonnegative()),
@@ -248,7 +324,9 @@ export const serverMessageSchema = z.discriminatedUnion('type', [
   roomStateMessageSchema,
   roomDirectoryMessageSchema,
   matchEventMessageSchema,
+  poolMatchEventMessageSchema,
   snapshotMessageSchema,
+  poolSnapshotMessageSchema,
   playerVitalsMessageSchema,
   barPurchaseResultMessageSchema,
   errorMessageSchema,

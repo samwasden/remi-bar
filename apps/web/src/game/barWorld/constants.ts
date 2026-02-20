@@ -7,6 +7,9 @@ export const PLAYER_Y = 1.0;
 export const FOOSBALL_TABLE_POSITION = { x: 0, y: 0.9, z: -0.45 };
 export const FOOSBALL_ZONE_CENTER = { x: 0, z: FOOSBALL_TABLE_POSITION.z + 2.3 };
 export const FOOSBALL_ZONE_RADIUS = 2.3;
+export const POOL_TABLE_POSITION = { x: 5.55, y: 0.86, z: -0.55 };
+export const POOL_ZONE_CENTER = { x: POOL_TABLE_POSITION.x, z: POOL_TABLE_POSITION.z + 2.2 };
+export const POOL_ZONE_RADIUS = 2.2;
 
 export const ROOM_WALL_WIDTH = 22.3;
 export const ROOM_WALL_HEIGHT = 2.8;
@@ -75,6 +78,17 @@ export const MATCH_LOOK_TARGET = {
   z: FOOSBALL_TABLE_POSITION.z,
 };
 
+export const POOL_MATCH_CAMERA_POSITION = {
+  x: POOL_TABLE_POSITION.x,
+  y: 3.65,
+  z: POOL_TABLE_POSITION.z + 3.2,
+};
+export const POOL_MATCH_LOOK_TARGET = {
+  x: POOL_TABLE_POSITION.x,
+  y: POOL_TABLE_POSITION.y + 0.85,
+  z: POOL_TABLE_POSITION.z - 0.22,
+};
+
 export const SIM_TABLE_HALF_WIDTH = 0.72;
 export const SIM_TABLE_HALF_LENGTH = 1.2;
 export const TABLE_BODY_HALF_WIDTH = 0.8;
@@ -132,6 +146,22 @@ export const SCOREBOARD_HEIGHT = 0.5;
 export const SCOREBOARD_DEPTH = 0.08;
 export const SCOREBOARD_DISPLAY_WIDTH = 1.16;
 export const SCOREBOARD_DISPLAY_HEIGHT = 0.34;
+
+export const POOL_TABLE_HALF_WIDTH = 0.78;
+export const POOL_TABLE_HALF_LENGTH = 1.38;
+export const POOL_TABLE_HALF_HEIGHT = 0.56;
+export const POOL_RAIL_HEIGHT = 0.1;
+export const POOL_RAIL_THICKNESS = 0.08;
+export const POOL_POCKET_RADIUS = 0.07;
+export const POOL_SIM_HALF_WIDTH = 0.66;
+export const POOL_SIM_HALF_LENGTH = 1.2;
+export const POOL_BALL_RADIUS = 0.03;
+export const POOL_PLAYFIELD_Y = POOL_TABLE_POSITION.y + POOL_TABLE_HALF_HEIGHT + 0.01;
+export const POOL_HUD_POSITION = {
+  x: POOL_TABLE_POSITION.x,
+  y: POOL_PLAYFIELD_Y + 0.84,
+  z: POOL_TABLE_POSITION.z - POOL_TABLE_HALF_LENGTH - 0.12,
+};
 
 export const ROD_FIGURE_OFFSETS: Record<string, number[]> = {
   home_goalie: [0],

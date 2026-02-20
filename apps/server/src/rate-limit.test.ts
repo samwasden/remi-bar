@@ -41,6 +41,17 @@ describe('evaluateRateLimit', () => {
     expect(blocked.code).toBe('input_rate_limited');
   });
 
+  it('counts pool_shot against the input message limit', () => {
+    const state = createRateLimitState(0);
+
+    evaluateRateLimit(state, 'pool_shot', 10, config);
+    evaluateRateLimit(state, 'pool_shot', 20, config);
+    const blocked = evaluateRateLimit(state, 'pool_shot', 30, config);
+
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.code).toBe('input_rate_limited');
+  });
+
   it('resets counters after window elapses', () => {
     const state = createRateLimitState(0);
 

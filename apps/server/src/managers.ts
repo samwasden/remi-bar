@@ -1,6 +1,5 @@
 import type { GameId } from '@hack/shared';
 import {
-  FOOSBALL_GAME_ID,
   MAX_SPECTATORS_PER_ROOM,
   STARTING_CASH_CENTS,
   createFullVitals,
@@ -225,7 +224,7 @@ export class RoomManager {
     });
   }
 
-  leaveRoom(session: Session, expectedRoomId?: string): CommandResult<{ roomId: string }> {
+  leaveRoom(session: Session, expectedRoomId?: string): CommandResult<{ roomId: string; gameId: GameId }> {
     if (session.roomId === null) {
       return fail('not_in_room', 'Player is not currently in a room.');
     }
@@ -235,8 +234,15 @@ export class RoomManager {
     }
 
     const previousRoomId = session.roomId;
+    const room = this.rooms.get(previousRoomId);
+    if (room === undefined) {
+      session.roomId = null;
+      return fail('room_not_found', `Room "${previousRoomId}" does not exist.`);
+    }
+
+    const previousGameId = room.gameId;
     this.detachSessionFromCurrentRoom(session);
-    return success({ roomId: previousRoomId });
+    return success({ roomId: previousRoomId, gameId: previousGameId });
   }
 
   setReady(session: Session, roomId: string, ready: boolean): CommandResult<Room> {
@@ -395,13 +401,13 @@ export class RoomManager {
 
   toRoomStatePayload(room: Room): {
     roomId: string;
-    gameId: typeof FOOSBALL_GAME_ID;
+    gameId: GameId;
     players: Array<{ playerId: string; nickname: string; ready: boolean; connected: boolean }>;
     spectators: number;
   } {
     return {
       roomId: room.roomId,
-      gameId: FOOSBALL_GAME_ID,
+      gameId: room.gameId,
       players: [...room.players.values()].map((player) => ({
         playerId: player.playerId,
         nickname: player.nickname,
